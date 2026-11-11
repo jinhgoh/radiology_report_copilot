@@ -71,7 +71,7 @@
     if (key === 'e') end = '[ \\t]*m/s,';
     if (key === 'ea') end = ',';
     if (key === 'appendage') end += '[ \\t]*\\r?$';
-    return slotPatterns[cacheKey] = new RegExp(`(${prefix.startsWith(' ') && prefix.includes(':') && line.includes(',') ? ',' : '^'}${escape(prefix)})(${numericSlot})(?=${end})`, 'gm');
+    return slotPatterns[cacheKey] = new RegExp(`(${prefix.startsWith(' ') && prefix.includes(':') && line.includes(',') ? ',' : '^'}${escape(prefix).replace('\\*', '[*>]')})(${numericSlot})(?=${end})`, 'gm');
   }
 
   function readReportMeasurements(report, species) {
@@ -189,7 +189,7 @@
 
   function generateDrSection(region, species) {
     const lines = [];
-    if (region === '흉부') lines.push('- 심음영 크기', species === 'cat' ? '  > VHS: v, VHW: v' : '  > VHS: v, VLAS: v');
+    if (region === '흉부') lines.push('- 심음영 크기', species === 'cat' ? '  * VHS: v, VHW: v' : '  * VHS: v, VLAS: v');
     return [region, ...lines, '- ', '', ''].join('\n');
   }
 
@@ -211,7 +211,7 @@
       return { raw: line[1], index: sectionStart + line.index, length: line[0].length, field,
         newline: line[0].endsWith('\r\n') ? '\r\n' : line[0].endsWith('\n') ? '\n' : '' };
     }
-    const pattern = new RegExp(`((?:^[ \\t]*[->][ \\t]*|,[ \\t]*)${label}[ \\t]*:[ \\t]*)(${numericSlot})(?=[ \\t]*${unit}[ \\t]*(?:,|\\r?$))`, 'gm');
+    const pattern = new RegExp(`((?:^[ \\t]*[-*>][ \\t]*|,[ \\t]*)${label}[ \\t]*:[ \\t]*)(${numericSlot})(?=[ \\t]*${unit}[ \\t]*(?:,|\\r?$))`, 'gm');
     const matches = [...section[1].matchAll(pattern)];
     if (matches.length !== 1) return null;
     const match = matches[0];
@@ -277,18 +277,18 @@
     if (starts.length !== 1) return null;
     const start = starts[0] + 1;
     let end = start;
-    while (end < lines.length && (!lines[end].trim() || /^[ \t]*[- >]/.test(lines[end]))) end++;
+    while (end < lines.length && (!lines[end].trim() || /^[ \t]*[- *>]/.test(lines[end]))) end++;
     return { lines, start, end, newline: report.includes('\r\n') ? '\r\n' : '\n' };
   }
 
   function adrenalLine(section, side) {
     if (!section) return null;
     const candidates = section.lines.slice(section.start, section.end)
-      .flatMap((line, offset) => new RegExp(`^[ \\t]*>[ \\t]*${side}\\.\\)`).test(line) ? [section.start + offset] : []);
+      .flatMap((line, offset) => new RegExp(`^[ \\t]*[*>][ \\t]*${side}\\.\\)`).test(line) ? [section.start + offset] : []);
     if (!candidates.length) return { index: -1, values: ['', ''] };
     if (candidates.length !== 1) return null;
     const number = '(\\d+(?:\\.\\d+)?|\\.\\d+)?';
-    const match = new RegExp(`^[ \\t]*>[ \\t]*${side}\\.\\)[ \\t]*Cr\\.[ \\t]*=[ \\t]*${number}[ \\t]*mm,[ \\t]*Cd\\.?[ \\t]*=[ \\t]*${number}[ \\t]*mm[ \\t]*$`).exec(section.lines[candidates[0]]);
+    const match = new RegExp(`^[ \\t]*[*>][ \\t]*${side}\\.\\)[ \\t]*Cr\\.[ \\t]*=[ \\t]*${number}[ \\t]*mm,[ \\t]*Cd\\.?[ \\t]*=[ \\t]*${number}[ \\t]*mm[ \\t]*$`).exec(section.lines[candidates[0]]);
     return match ? { index: candidates[0], values: [match[1] || '', match[2] || ''] } : null;
   }
 
@@ -307,7 +307,7 @@
     if (line.values.every(value => value === '')) {
       if (line.index >= 0) section.lines.splice(line.index, 1);
     } else {
-      const text = `  > ${field.side}.) Cr. = ${line.values[0]}mm, Cd = ${line.values[1]}mm`;
+      const text = `  * ${field.side}.) Cr. = ${line.values[0]}mm, Cd = ${line.values[1]}mm`;
       if (line.index >= 0) section.lines[line.index] = text;
       else {
         const left = field.side === 'Rt' ? adrenalLine(section, 'Lt') : null;
@@ -318,9 +318,74 @@
     }
     const updated = adrenalSection(section.lines.join(section.newline));
     const heading = updated.lines.findIndex((text, index) => index >= updated.start && index < updated.end && text.trim() === '- 부신 크기');
-    const firstMeasurement = updated.lines.findIndex((text, index) => index >= updated.start && index < updated.end && /^[ \t]*>[ \t]*(?:Rt|Lt)\.\)/.test(text));
+    const firstMeasurement = updated.lines.findIndex((text, index) => index >= updated.start && index < updated.end && /^[ \t]*[*>][ \t]*(?:Rt|Lt)\.\)/.test(text));
     if (firstMeasurement >= 0 && heading < 0) updated.lines.splice(firstMeasurement, 0, '- 부신 크기');
-    else if (firstMeasurement < 0 && heading >= 0 && !/^[ \t]*>/.test(updated.lines[heading + 1] || '')) updated.lines.splice(heading, 1);
+    else if (firstMeasurement < 0 && heading >= 0 && !/^[ \t]*[*>]/.test(updated.lines[heading + 1] || '')) updated.lines.splice(heading, 1);
+    return updated.lines.join(updated.newline);
+  }
+
+  function kidneyFields(species = 'dog') {
+    const size = species === 'cat' ? ' length' : '/Ao';
+    return [
+      { key: 'rkSize', side: 'size', pole: 1, label: `RK${size}` },
+      { key: 'lkSize', side: 'size', pole: 2, label: `LK${size}` },
+      { key: 'rkPelvis', side: 'pelvis', pole: 1, label: 'RK pelvis' },
+      { key: 'lkPelvis', side: 'pelvis', pole: 2, label: 'LK pelvis' },
+    ];
+  }
+
+  function kidneySection(report) {
+    const lines = report.split(/\r?\n/);
+    const starts = lines.flatMap((line, index) => line.trim() === '비뇨기' ? [index] : []);
+    if (starts.length !== 1) return null;
+    const start = starts[0] + 1;
+    let end = start;
+    while (end < lines.length && (!lines[end].trim() || /^[ \t]*[- *>]/.test(lines[end]))) end++;
+    return { lines, start, end, newline: report.includes('\r\n') ? '\r\n' : '\n' };
+  }
+
+  function kidneyLine(section, side, species) {
+    if (!section) return null;
+    const candidates = section.lines.slice(section.start, section.end)
+      .flatMap((line, offset) => (side === 'size' ? /\b[RL]K(?:\s+length|\s*\/\s*Ao)/ : /\b[RL]K\s+pelvis/).test(line) ? [section.start + offset] : []);
+    if (!candidates.length) return { index: -1, values: ['', ''] };
+    if (candidates.length !== 1) return null;
+    const suffix = side === 'pelvis' ? '\\s+pelvis' : species === 'cat' ? '\\s+length' : '\\s*\\/\\s*Ao';
+    const number = '(\\d+(?:\\.\\d+)?|\\.\\d+)?';
+    const match = new RegExp(`^[ \\t]*[*>][ \\t]*RK${suffix}[ \\t]*=[ \\t]*${number}[ \\t]*mm,[ \\t]*LK${suffix}[ \\t]*=[ \\t]*${number}[ \\t]*mm[ \\t]*$`).exec(section.lines[candidates[0]]);
+    return match ? { index: candidates[0], values: [match[1] || '', match[2] || ''] } : null;
+  }
+
+  function readKidneyMeasurements(report, species = 'dog') {
+    const section = kidneySection(report);
+    return Object.fromEntries(kidneyFields(species).map(field => [field.key, kidneyLine(section, field.side, species)?.values[field.pole - 1] ?? null]));
+  }
+
+  function updateKidneyMeasurement(report, key, raw, species = 'dog') {
+    const field = kidneyFields(species).find(field => field.key === key);
+    if (!field || !/^(?:\d+(?:\.\d+)?|\.\d+)?$/.test(raw) || (raw !== '' && !Number.isFinite(Number(raw)))) return report;
+    const section = kidneySection(report);
+    const line = kidneyLine(section, field.side, species);
+    if (!line) return report;
+    line.values[field.pole - 1] = raw;
+    if (line.values.every(value => value === '')) {
+      if (line.index >= 0) section.lines.splice(line.index, 1);
+    } else {
+      const suffix = field.side === 'pelvis' ? ' pelvis' : species === 'cat' ? ' length' : '/Ao';
+      const text = `  * RK${suffix}= ${line.values[0]}mm, LK${suffix}= ${line.values[1]}mm`;
+      if (line.index >= 0) section.lines[line.index] = text;
+      else {
+        const left = field.side === 'size' ? kidneyLine(section, 'pelvis', species) : null;
+        let index = left?.index >= 0 ? left.index : section.end;
+        while (index > section.start && !section.lines[index - 1].trim()) index--;
+        section.lines.splice(index, 0, text);
+      }
+    }
+    const updated = kidneySection(section.lines.join(section.newline));
+    const heading = updated.lines.findIndex((text, index) => index >= updated.start && index < updated.end && text.trim() === '- 신장 크기');
+    const firstMeasurement = updated.lines.findIndex((text, index) => index >= updated.start && index < updated.end && /^[ \t]*[*>][ \t]*[RL]K(?:\s+length|\/Ao|\s+pelvis)/.test(text));
+    if (firstMeasurement >= 0 && heading < 0) updated.lines.splice(firstMeasurement, 0, '- 신장 크기');
+    else if (firstMeasurement < 0 && heading >= 0 && !/^[ \t]*[*>]/.test(updated.lines[heading + 1] || '')) updated.lines.splice(heading, 1);
     return updated.lines.join(updated.newline);
   }
 
@@ -359,8 +424,8 @@
         '1. B mode 평가',
         `- 이완기말 좌심실벽 두께 : ${getValue('wall')} mm`,
         `- LA/Ao ratio : ${getValue('laao')}`,
-        `  > LA diameter max. ${getValue('laDiameter')} mm`,
-        `  > LA FS ${getValue('laFs')} %`,
+        `  * LA diameter max. ${getValue('laDiameter')} mm`,
+        `  * LA FS ${getValue('laFs')} %`,
         '',
         '2. M mode 평가',
         ...keys.map(key => `- ${key}: ${getValue(key)} (${catReference.ranges[key]})`),
@@ -399,7 +464,7 @@
       const raw = row?.ranges[key];
       const range = !raw ? '참고범위 없음' : validRange(raw) ? raw : '원본 확인 필요';
       lines.push(`- ${key}: ${getValue(key)} (${range})`);
-      if (key === 'LVDd') lines.push(`  > LVIDDN: ${formatLviddn(values.LVDd, values.weight)}`);
+      if (key === 'LVDd') lines.push(`  * LVIDDN: ${formatLviddn(values.LVDd, values.weight)}`);
     }
 
     lines.push(
@@ -441,7 +506,7 @@
     if (species === 'cat') return report;
     const match = report.match(/^[ \t]*-[ \t]*LVDd[ \t]*:[ \t]*(\d+(?:\.\d+)?|\.\d+)[ \t]*(?:(cm|mm)[ \t]*)?(?:\(|$)/m);
     const diameter = match ? convertMModeValue(match[1], match[2] || 'cm', 'cm') : '';
-    return report.replace(/^([ \t]*>[ \t]*LVIDDN:[ \t]*)[\d.]*[ \t]*$/gm,
+    return report.replace(/^([ \t]*[*>][ \t]*LVIDDN:[ \t]*)[\d.]*[ \t]*$/gm,
       (_, prefix) => prefix + formatLviddn(diameter, weight));
   }
 
@@ -589,6 +654,9 @@ Range colors use the requested RR <1.2 m/s. The original supplied notes above ar
     drMeasurementKeys,
     readDrMeasurements,
     updateDrMeasurement,
+    kidneyFields,
+    readKidneyMeasurements,
+    updateKidneyMeasurement,
     adrenalFields,
     readAdrenalMeasurements,
     updateAdrenalMeasurement,

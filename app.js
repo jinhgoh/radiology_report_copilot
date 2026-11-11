@@ -18,6 +18,9 @@ const {
   validRange,
   generateReport,
   generateAbdominalReport,
+  kidneyFields,
+  readKidneyMeasurements,
+  updateKidneyMeasurement,
   adrenalFields,
   readAdrenalMeasurements,
   updateAdrenalMeasurement,
@@ -286,59 +289,108 @@ function buildMeasurementInputs() {
     return;
   }
   if (currentReportType === 'abdominal') {
-    const section = document.createElement('section');
-    section.className = 'card';
-    const heading = document.createElement('h2');
-    heading.textContent = 'Adrenal gland measurements';
-    const referenceText = `${currentSpecies === 'cat' ? 'Cat: 4-5.3mm (VF)' : 'Dog: 3-6mm'}\n\n` +
-      '- normal range\n' +
-      ': 부신사이즈RR은 종별로 차이가 없이 동일하다고 알려져 있음(nyland 피셜).\n' +
-      '그러나 최근엔 아래와 같이 구분하는듯(체중과 관련)\n\n' +
-      '- 개: 3-6mm(소형견)/ 7.4mm(최대. 대형견 등) (VF)\n' +
-      '- 고양이: 4-5.3mm (VF)\n\n' +
-      '- ADG size는 HAC 위한 절대적인 기준이 아님\n' +
-      '(부신 크다고 HAC인것도 아니며(다른 ddx있으니), 부신 size 정상이라고 HAC가 아닌 것도 아님)\n' +
-      '- 쿠싱 환자중 23%는 부신크기 정상';
-    const grid = document.createElement('div');
-    grid.className = 'grid';
-    for (const field of adrenalFields) {
-      const label = document.createElement('label');
-      label.className = 'has-reference adrenal-measurement';
-      const caption = document.createElement('span');
-      caption.id = `adrenal-caption-${field.key}`;
-      caption.className = 'measurement-reference';
-      caption.textContent = `${field.label} (mm)`;
-      const tooltip = document.createElement('span');
-      tooltip.id = `adrenal-reference-${field.key}`;
-      tooltip.className = 'measurement-tooltip';
-      tooltip.setAttribute('role', 'tooltip');
-      const reference = document.createElement('span');
-      reference.lang = 'ko';
-      reference.textContent = referenceText;
-      const instructions = document.createElement('span');
-      instructions.textContent = '\n\nEnter pole sizes in mm. Measurements update the spleen / endocrine / lymph node section. Edit clinical findings directly in the report.';
-      tooltip.append(reference, instructions);
-      caption.setAttribute('aria-describedby', tooltip.id);
-      caption.append(tooltip);
-      label.addEventListener('keydown', event => {
-        if (event.key === 'Escape') caption.classList.add('dismissed');
-      });
-      label.addEventListener('mouseenter', () => caption.classList.remove('dismissed'));
-      label.addEventListener('focusin', () => caption.classList.remove('dismissed'));
-      label.append(caption);
-      const input = document.createElement('input');
-      input.type = 'number';
-      input.min = '0';
-      input.step = 'any';
-      input.id = `adrenal-${field.key}`;
-      input.dataset.adrenal = field.key;
-      input.setAttribute('aria-labelledby', caption.id);
-      input.setAttribute('aria-describedby', tooltip.id);
-      label.append(input);
-      grid.append(label);
+    {
+      const section = document.createElement('section');
+      section.className = 'card';
+      const heading = document.createElement('h2');
+      heading.textContent = 'Adrenal gland measurements';
+      const referenceText = `${currentSpecies === 'cat' ? 'Cat: 4-5.3mm (VF)' : 'Dog: 3-6mm'}\n\n` +
+        '- normal range\n' +
+        ': 부신사이즈RR은 종별로 차이가 없이 동일하다고 알려져 있음(nyland 피셜).\n' +
+        '그러나 최근엔 아래와 같이 구분하는듯(체중과 관련)\n\n' +
+        '- 개: 3-6mm(소형견)/ 7.4mm(최대. 대형견 등) (VF)\n' +
+        '- 고양이: 4-5.3mm (VF)\n\n' +
+        '- ADG size는 HAC 위한 절대적인 기준이 아님\n' +
+        '(부신 크다고 HAC인것도 아니며(다른 ddx있으니), 부신 size 정상이라고 HAC가 아닌 것도 아님)\n' +
+        '- 쿠싱 환자중 23%는 부신크기 정상';
+      const grid = document.createElement('div');
+      grid.className = 'grid';
+      for (const field of adrenalFields) {
+        const label = document.createElement('label');
+        label.className = 'has-reference adrenal-measurement';
+        const caption = document.createElement('span');
+        caption.id = `adrenal-caption-${field.key}`;
+        caption.className = 'measurement-reference';
+        caption.textContent = `${field.label} (mm)`;
+        const tooltip = document.createElement('span');
+        tooltip.id = `adrenal-reference-${field.key}`;
+        tooltip.className = 'measurement-tooltip';
+        tooltip.setAttribute('role', 'tooltip');
+        const reference = document.createElement('span');
+        reference.lang = 'ko';
+        reference.textContent = referenceText;
+        const instructions = document.createElement('span');
+        instructions.textContent = '\n\nEnter pole sizes in mm. Measurements update the spleen / endocrine / lymph node section. Edit clinical findings directly in the report.';
+        tooltip.append(reference, instructions);
+        caption.setAttribute('aria-describedby', tooltip.id);
+        caption.append(tooltip);
+        label.addEventListener('keydown', event => {
+          if (event.key === 'Escape') caption.classList.add('dismissed');
+        });
+        label.addEventListener('mouseenter', () => caption.classList.remove('dismissed'));
+        label.addEventListener('focusin', () => caption.classList.remove('dismissed'));
+        label.append(caption);
+        const input = document.createElement('input');
+        input.type = 'number';
+        input.min = '0';
+        input.step = 'any';
+        input.id = `adrenal-${field.key}`;
+        input.dataset.adrenal = field.key;
+        input.setAttribute('aria-labelledby', caption.id);
+        input.setAttribute('aria-describedby', tooltip.id);
+        label.append(input);
+        grid.append(label);
+      }
+      section.append(heading, grid);
+      container.append(section);
     }
-    section.append(heading, grid);
-    container.append(section);
+    {
+      const section = document.createElement('section');
+      section.className = 'card';
+      const heading = document.createElement('h2');
+      heading.textContent = 'Kidney measurements';
+      const referenceText = 'Enter kidney measurements in mm. Values synchronize with the urinary section.';
+      const grid = document.createElement('div');
+      grid.className = 'grid';
+      for (const field of kidneyFields(currentSpecies)) {
+        const label = document.createElement('label');
+        label.className = 'has-reference kidney-measurement';
+        const caption = document.createElement('span');
+        caption.id = `kidney-caption-${field.key}`;
+        caption.className = 'measurement-reference';
+        caption.textContent = `${field.label} (mm)`;
+        const tooltip = document.createElement('span');
+        tooltip.id = `kidney-reference-${field.key}`;
+        tooltip.className = 'measurement-tooltip';
+        tooltip.setAttribute('role', 'tooltip');
+        const reference = document.createElement('span');
+        reference.lang = 'en';
+        reference.textContent = referenceText;
+        const instructions = document.createElement('span');
+        instructions.textContent = '\n\nEdit clinical findings directly in the report.';
+        tooltip.append(reference, instructions);
+        caption.setAttribute('aria-describedby', tooltip.id);
+        caption.append(tooltip);
+        label.addEventListener('keydown', event => {
+          if (event.key === 'Escape') caption.classList.add('dismissed');
+        });
+        label.addEventListener('mouseenter', () => caption.classList.remove('dismissed'));
+        label.addEventListener('focusin', () => caption.classList.remove('dismissed'));
+        label.append(caption);
+        const input = document.createElement('input');
+        input.type = 'number';
+        input.min = '0';
+        input.step = 'any';
+        input.id = `kidney-${field.key}`;
+        input.dataset.kidney = field.key;
+        input.setAttribute('aria-labelledby', caption.id);
+        input.setAttribute('aria-describedby', tooltip.id);
+        label.append(input);
+        grid.append(label);
+      }
+      section.append(heading, grid);
+      container.append(section);
+    }
     return;
   }
   if (currentReportType !== 'echo') return;
@@ -495,6 +547,15 @@ function syncMeasurementInputs() {
       input.placeholder = input.disabled ? 'Check report section' : '';
       input.title = input.disabled ? 'Select 비장, 내분비, 림프절 in Study regions, or restore its heading and a single numeric or blank measurement line for this side.' : '';
     }
+    for (const [key, raw] of Object.entries(readKidneyMeasurements($('report').value, currentSpecies))) {
+      const input = $(`kidney-${key}`);
+      if (document.activeElement !== input) input.value = raw ?? '';
+      const section = restorableMeasurementSection('비뇨기');
+      const canRestore = section !== null && readKidneyMeasurements(section, currentSpecies)[key] !== null;
+      input.disabled = raw === null && !canRestore;
+      input.placeholder = input.disabled ? 'Check report section' : '';
+      input.title = input.disabled ? 'Select 비뇨기 in Study regions, or restore its heading and a single numeric or blank measurement line for this side.' : '';
+    }
     return;
   }
   if (currentReportType !== 'echo') return;
@@ -635,7 +696,7 @@ function update() {
   $('report').setAttribute('aria-label', `Editable ${modality.label} report`);
   $('report').setAttribute('lang', modality.lang);
   $('preview-help').textContent = abdominal
-    ? 'Enter adrenal pole sizes in the left panel or edit them directly in the report. Review each organ finding, then edit diagnoses and author. Copy report or Save TXT exports the current draft.'
+    ? 'Enter adrenal and kidney measurements in the left panel or edit them directly in the report. Review each organ finding, then edit diagnoses and author. Copy report or Save TXT exports the current draft.'
     : currentReportType === 'dr' ? `${$('imaging-instructions').textContent} Copy report or Save TXT exports the current draft.`
     : echo ? echoPreviewHelp
       : `Edit the ${modality.label} template directly. Enter the study region, history, technique, findings, impressions, recommendations, and author. Copy report or Save TXT exports the current draft.`;
@@ -775,6 +836,20 @@ $('form').addEventListener('input', event => {
     updateExport();
     return;
   }
+  if (currentReportType === 'abdominal' && event.target.dataset.kidney) {
+    if (event.target.validity.valid && !event.target.disabled) {
+      const value = event.target.value;
+      const region = '비뇨기';
+      if (value !== '' && restorableMeasurementSection(region) !== null) {
+        const headings = abdominalHeadings();
+        setAbdominalRegions([...abdominalRegions.filter(name => headings.some(match => match[1] === name)), region]);
+      }
+      $('report').value = updateKidneyMeasurement($('report').value, event.target.dataset.kidney, value, currentSpecies);
+      syncMeasurementInputs();
+    }
+    updateExport();
+    return;
+  }
   if (currentReportType !== 'echo') {
     if (event.target === $('weight')) update();
     return;
@@ -901,6 +976,15 @@ $('copy').addEventListener('click', async () => {
     $('report').focus();
     $('report').select();
     $('feedback').textContent = 'Report selected. Press Ctrl+C (Mac: ⌘C) to copy.';
+  }
+});
+
+$('copy-separator').addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText('-'.repeat(58));
+    $('feedback').textContent = 'Separator copied.';
+  } catch {
+    $('feedback').textContent = 'Could not copy the separator. Please try again.';
   }
 });
 

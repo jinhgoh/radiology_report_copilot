@@ -3,9 +3,7 @@ setlocal
 if exist "%~dp0RadiologyReportCopilot.next.exe" (
     move /y "%~dp0RadiologyReportCopilot.next.exe" "%~dp0RadiologyReportCopilot.exe" >nul 2>&1
     if errorlevel 1 (
-        echo Save your report and close the running app, then open run.bat again to apply the update.
-        pause
-        exit /b 1
+        rem Leave the update staged and activate the existing app below.
     )
 )
 if not exist "%~dp0RadiologyReportCopilot.exe" (

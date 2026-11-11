@@ -2,6 +2,7 @@ using System;
 using System.Drawing;
 using System.IO;
 using System.Windows.Forms;
+using Microsoft.VisualBasic.ApplicationServices;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
@@ -14,11 +15,32 @@ namespace RadiologyReportCopilot
     internal static class Program
     {
         [STAThread]
-        private static void Main()
+        private static void Main(string[] args)
         {
-            Application.EnableVisualStyles();
-            Application.SetCompatibleTextRenderingDefault(false);
-            Application.Run(new ReportWindow());
+            new SingleInstanceApplication().Run(args);
+        }
+    }
+
+    internal sealed class SingleInstanceApplication : WindowsFormsApplicationBase
+    {
+        internal SingleInstanceApplication()
+        {
+            IsSingleInstance = true;
+            EnableVisualStyles = true;
+            ShutdownStyle = ShutdownMode.AfterMainFormCloses;
+        }
+
+        protected override void OnCreateMainForm()
+        {
+            MainForm = new ReportWindow();
+        }
+
+        protected override void OnStartupNextInstance(StartupNextInstanceEventArgs args)
+        {
+            // The framework delivers this on the original window's UI thread.
+            ((ReportWindow)MainForm).RestoreForActivation();
+            args.BringToForeground = true;
+            base.OnStartupNextInstance(args);
         }
     }
 
@@ -72,6 +94,11 @@ namespace RadiologyReportCopilot
             }
             catch (IOException) { return false; }
             catch (UnauthorizedAccessException) { return false; }
+        }
+
+        internal void RestoreForActivation()
+        {
+            if (WindowState == FormWindowState.Minimized) WindowState = lastVisibleState;
         }
 
         private void SaveWindowSize()

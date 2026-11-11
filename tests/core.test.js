@@ -16,7 +16,7 @@ test('cats use the exact fixed ranges at every weight and omit dog-only fields',
 
 test('cat report includes feline measurements, units and manually selected findings', () => {
   const report = generateReport({ species: 'cat', wall: '5', laao: '1.5', laDiameter: '16', laFs: '20', secFinding: '확장 된 좌심방내 SEC (spontaneous echo contrast) 확인됨', dFinding: '수축기 와류가 좌심방과 대동맥 유출로에서 확인됨', ea: '1.2', ivrt: '45', aortic: '1.3', appendage: '0.4', LVDd: '1.8', mr: '3', tr: '2', e: '0.8', eem: '7', dx: 'First\nSecond', author: 'GJH' });
-  for (const line of ['- 이완기말 좌심실벽 두께 : 5 mm', '- LA/Ao ratio : 1.5\n  > LA diameter max. 16 mm\n  > LA FS 20 %', '- LVDd: 1.8 (1.08-2.14)', '- E/A : 1.2, IVRT : 45 ms', '- 수축기 대동맥 유출로 속도 : 1.3 m/s', '- LA appendage peak velocity : 0.4 m/s', '- 이첨판 역류 peak velocity : 3 m/s', '- E peak velocity : 0.8 m/s, E/Em ratio : 7', 'DX and DDX)\n- First\n- Second\n\nby GJH']) assert.ok(report.includes(line), line);
+  for (const line of ['- 이완기말 좌심실벽 두께 : 5 mm', '- LA/Ao ratio : 1.5\n  * LA diameter max. 16 mm\n  * LA FS 20 %', '- LVDd: 1.8 (1.08-2.14)', '- E/A : 1.2, IVRT : 45 ms', '- 수축기 대동맥 유출로 속도 : 1.3 m/s', '- LA appendage peak velocity : 0.4 m/s', '- 이첨판 역류 peak velocity : 3 m/s', '- E peak velocity : 0.8 m/s, E/Em ratio : 7', 'DX and DDX)\n- First\n- Second\n\nby GJH']) assert.ok(report.includes(line), line);
 });
 
 test('source extraction includes 87 distinct rows and all six measurements', () => {
@@ -62,9 +62,9 @@ test('LVIDDN appears below LVDd using actual weight and stays blank without vali
   // Its nearest reference row is 4.1 kg, which must not be used for this calculation.
   const row = selectReference(4.2, rows);
   const report = generateReport({ weight: '4.2', LVDd: '2.2' }, row);
-  assert.match(report, /- LVDd: 2.2 \(1.783-2.002\)\n  > LVIDDN: 1.443\n- LVPWd:/);
+  assert.match(report, /- LVDd: 2.2 \(1.783-2.002\)\n  \* LVIDDN: 1.443\n- LVPWd:/);
   for (const values of [{}, { weight: '8.6' }, { LVDd: '2.2' }, { weight: '0', LVDd: '2.2' }, { weight: '41', LVDd: '2.2' }, { weight: '8.6', LVDd: '-1' }]) {
-    assert.match(generateReport(values, row), /\n  > LVIDDN: \n- LVPWd:/);
+    assert.match(generateReport(values, row), /\n  \* LVIDDN: \n- LVPWd:/);
   }
 });
 
@@ -83,7 +83,7 @@ test('weight updates preserve edited prose, measurements, author and deleted lin
   assert.match(updateReportReferences(updated, rows[0], 'dog'), /LVDd: 2.2 \(원본 확인 필요\)/);
 });
 test('direct LVDd edits recalculate LVIDDN without touching other report text', () => {
-  const report = 'My notes\n- LVDd: 2.2 (1.783-2.002)\n  > LVIDDN: \n\nOther notes';
+  const report = 'My notes\n- LVDd: 2.2 (1.783-2.002)\n  * LVIDDN: \n\nOther notes';
   assert.equal(updateReportLviddn(report, '4.2', 'dog'), report.replace('LVIDDN: ', 'LVIDDN: 1.443'));
   assert.equal(updateReportLviddn(report, '4.2', 'cat'), report);
   assert.equal(updateReportLviddn('Free text only', '4.2', 'dog'), 'Free text only');

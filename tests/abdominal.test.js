@@ -14,13 +14,13 @@ test('adrenal updates preserve findings, reject ambiguous lines, and clear optio
   const original = EchoCore.generateAbdominalReport().replace('비장, 내분비, 림프절 \n- 특이소견 확인되지 않음', '비장, 내분비, 림프절 \n- 좌측 부신 전극 및 후극 비후');
   let report = EchoCore.updateAdrenalMeasurement(original, 'ltCd', '6.50');
   report = EchoCore.updateAdrenalMeasurement(report, 'rtCr', '6.8');
-  assert.match(report, /- 좌측 부신 전극 및 후극 비후\n- 부신 크기\n  > Rt\.\) Cr\. = 6\.8mm, Cd = mm\n  > Lt\.\) Cr\. = mm, Cd = 6\.50mm/);
+  assert.match(report, /- 좌측 부신 전극 및 후극 비후\n- 부신 크기\n  \* Rt\.\) Cr\. = 6\.8mm, Cd = mm\n  \* Lt\.\) Cr\. = mm, Cd = 6\.50mm/);
   assert.equal(EchoCore.readAdrenalMeasurements(report).ltCd, '6.50');
   assert.equal(EchoCore.updateAdrenalMeasurement(report, 'rtCr', '-2'), report);
   const malformed = report.replace('6.8mm', 'unknown');
   assert.equal(EchoCore.readAdrenalMeasurements(malformed).rtCr, null);
   assert.equal(EchoCore.updateAdrenalMeasurement(malformed, 'rtCr', '7'), malformed);
-  const duplicate = report.replace('생식기', '  > Rt.) Cr. = 8mm, Cd = 9mm\n생식기');
+  const duplicate = report.replace('생식기', '  * Rt.) Cr. = 8mm, Cd = 9mm\n생식기');
   assert.equal(EchoCore.readAdrenalMeasurements(duplicate).rtCr, null);
   assert.equal(EchoCore.updateAdrenalMeasurement(duplicate, 'rtCr', '7'), duplicate);
   const missing = original.replace('비장, 내분비, 림프절', 'Edited heading');
@@ -37,7 +37,7 @@ test('ADG entries add one size heading and clearing all values restores the find
     const original = EchoCore.generateAbdominalReport().replace(/\n/g, newline);
     let report = original;
     for (const key of ['ltCd', 'rtCd', 'ltCr', 'rtCr']) report = EchoCore.updateAdrenalMeasurement(report, key, '1');
-    const expected = ['비장, 내분비, 림프절 ', '- 특이소견 확인되지 않음', '- 부신 크기', '  > Rt.) Cr. = 1mm, Cd = 1mm', '  > Lt.) Cr. = 1mm, Cd = 1mm', '생식기'].join(newline);
+    const expected = ['비장, 내분비, 림프절 ', '- 특이소견 확인되지 않음', '- 부신 크기', '  * Rt.) Cr. = 1mm, Cd = 1mm', '  * Lt.) Cr. = 1mm, Cd = 1mm', '생식기'].join(newline);
     assert.ok(report.includes(expected));
     assert.deepEqual(EchoCore.readAdrenalMeasurements(report), { rtCr: '1', rtCd: '1', ltCr: '1', ltCd: '1' });
     for (const key of ['rtCr', 'rtCd', 'ltCr', 'ltCd']) report = EchoCore.updateAdrenalMeasurement(report, key, '');
@@ -125,18 +125,33 @@ test('all six report modes preserve species drafts, isolate cardiac controls, ex
   assert.equal(sections[0].hidden, true);
   assert.equal(sections[1].hidden, false);
   assert.equal(get('weight').disabled, true);
-  assert.equal(get('measurements').children.length, 1);
+  assert.equal(get('measurements').children.length, 2);
   assert.equal(get('evaluations').children.length, 0);
   assert.equal(get('copy').disabled, false, 'Abdominal export accepts blank weight');
+  for (const field of EchoCore.kidneyFields('dog')) {
+    const input = get(`kidney-${field.key}`);
+    assert.equal(input.attributes['aria-describedby'], `kidney-reference-${field.key}`);
+    input.value = '4.2';
+    get('form').listeners.input({ target: input });
+    assert.equal(EchoCore.readKidneyMeasurements(editor.value, 'dog')[field.key], '4.2');
+  }
+  edit(editor.value.replace('RK/Ao= 4.2mm', 'RK/Ao= 3.1mm'));
+  assert.equal(get('kidney-rkSize').value, '3.1');
+  for (const field of EchoCore.kidneyFields('dog')) {
+    const input = get(`kidney-${field.key}`);
+    input.value = '';
+    get('form').listeners.input({ target: input });
+  }
+  assert.equal(editor.value, EchoCore.generateAbdominalReport());
   for (const [key, value] of Object.entries({ rtCr: '6.8', rtCd: '6.5', ltCr: '6.8', ltCd: '6.5' })) {
     const input = get(`adrenal-${key}`);
     input.value = value;
     get('form').listeners.input({ target: input });
   }
-  assert.match(editor.value, /  > Rt\.\) Cr\. = 6\.8mm, Cd = 6\.5mm\n  > Lt\.\) Cr\. = 6\.8mm, Cd = 6\.5mm/);
+  assert.match(editor.value, /  \* Rt\.\) Cr\. = 6\.8mm, Cd = 6\.5mm\n  \* Lt\.\) Cr\. = 6\.8mm, Cd = 6\.5mm/);
   edit(editor.value.replace('Rt.) Cr. = 6.8mm', 'Rt.) Cr. = 7.1mm'));
   assert.equal(get('adrenal-rtCr').value, '7.1');
-  const abdominal = editor.value.replace('by GJH', 'by Test') + '\n- LVDd: 2.2 (1-3)\n  > LVIDDN: untouched';
+  const abdominal = editor.value.replace('by GJH', 'by Test') + '\n- LVDd: 2.2 (1-3)\n  * LVIDDN: untouched';
   edit(abdominal);
   setWeight('50');
   assert.equal(editor.value, abdominal, 'Abdominal prose is never passed through echo calculations');
@@ -217,7 +232,7 @@ test('all six report modes preserve species drafts, isolate cardiac controls, ex
         input.value = value;
         get('form').listeners.input({ target: input });
       }
-      assert.match(editor.value, /  > VHS: 10.2v, VLAS: 2.1v/);
+      assert.match(editor.value, /  \* VHS: 10.2v, VLAS: 2.1v/);
       edit(editor.value.replace('10.2v', '10.4v'));
       assert.equal(get('dr-VHS').value, '10.4');
       edit(editor.value.replace('10.4v', '10.8v'));
@@ -239,11 +254,11 @@ test('all six report modes preserve species drafts, isolate cardiac controls, ex
       get('form').listeners.input({ target: optional });
       assert.ok(!editor.value.includes('PA / proximal 1/3 4th rib width'));
       assert.equal(optional.disabled, false);
-      assert.match(editor.value, /  > VHS: v, VLAS: v/);
+      assert.match(editor.value, /  \* VHS: v, VLAS: v/);
     }
     assert.equal(get('evaluations').children.length, 0);
     assert.equal(get('copy').disabled, false);
-    const report = editor.value + `\n${type} dog notes\n- LVDd: 2.2 (1-3)\n  > LVIDDN: untouched`;
+    const report = editor.value + `\n${type} dog notes\n- LVDd: 2.2 (1-3)\n  * LVIDDN: untouched`;
     edit(report);
     setWeight('50');
     assert.equal(editor.value, report, 'Non-echo reports bypass cardiac calculations');
@@ -272,14 +287,14 @@ test('all six report modes preserve species drafts, isolate cardiac controls, ex
       checkDrStatuses('VHS', [['6.79', 'low'], ['6.8', 'normal'], ['8.1', 'normal'], ['8.11', 'high'], ['', '']]);
       checkDrStatuses('VHW', [['2.89', 'low'], ['2.9', 'normal'], ['4.1', 'normal'], ['4.11', 'high'], ['', '']]);
       assert.ok(card.children.slice(0, -1).every(child => child.children.length === 0));
-      assert.match(editor.value, /  > VHS: v, VHW: v/);
+      assert.match(editor.value, /  \* VHS: v, VHW: v/);
       assert.doesNotMatch(editor.value, /VLAS/);
-      assert.match(report, /  > VHS: v, VLAS: v/);
+      assert.match(report, /  \* VHS: v, VLAS: v/);
       assert.doesNotMatch(report, /VHW/);
       const input = get('dr-VHW');
       input.value = '3.5';
       get('form').listeners.input({ target: input });
-      assert.match(editor.value, /  > VHS: v, VHW: 3.5v/);
+      assert.match(editor.value, /  \* VHS: v, VHW: 3.5v/);
     }
     edit(editor.value + `\n${type} cat notes`);
     imagingDrafts[type] = { dog: report, cat: editor.value };

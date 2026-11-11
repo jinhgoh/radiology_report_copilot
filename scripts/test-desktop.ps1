@@ -11,6 +11,35 @@ foreach ($dependency in @('Microsoft.Web.WebView2.Core.dll', 'Microsoft.Web.WebV
     [void][Reflection.Assembly]::LoadFrom((Join-Path $appRoot $dependency))
 }
 $assembly = [Reflection.Assembly]::LoadFrom($executable)
+[void][Reflection.Assembly]::LoadFrom((Join-Path ([Runtime.InteropServices.RuntimeEnvironment]::GetRuntimeDirectory()) 'Microsoft.VisualBasic.dll'))
+$applicationType = $assembly.GetType('RadiologyReportCopilot.SingleInstanceApplication')
+$application = [Activator]::CreateInstance($applicationType, $true)
+$baseType = $applicationType.BaseType
+$flags = [Reflection.BindingFlags]'Instance,NonPublic,Public'
+if (-not $baseType.GetProperty('IsSingleInstance', $flags).GetValue($application, $null)) {
+    throw 'The desktop host must enforce a single instance.'
+}
+$activationWindow = [Activator]::CreateInstance($assembly.GetType('RadiologyReportCopilot.ReportWindow'), $true)
+try {
+    $mainForm = $baseType.GetProperty('MainForm', $flags)
+    $mainForm.SetValue($application, $activationWindow, $null)
+    $nextInstance = $applicationType.GetMethod('OnStartupNextInstance', $flags)
+    $previousState = $activationWindow.GetType().GetField('lastVisibleState', $flags)
+    foreach ($state in @([Windows.Forms.FormWindowState]::Normal, [Windows.Forms.FormWindowState]::Maximized)) {
+        $activationWindow.WindowState = [Windows.Forms.FormWindowState]::Minimized
+        $previousState.SetValue($activationWindow, $state)
+        $arguments = New-Object 'System.Collections.ObjectModel.ReadOnlyCollection[string]' (,[string[]]@())
+        $event = New-Object Microsoft.VisualBasic.ApplicationServices.StartupNextInstanceEventArgs($arguments, $false)
+        [void]$nextInstance.Invoke($application, @([Microsoft.VisualBasic.ApplicationServices.StartupNextInstanceEventArgs]$event))
+        if ($activationWindow.WindowState -ne $state -or -not $event.BringToForeground) {
+            throw 'A second launch must restore the previous window state and request foreground activation.'
+        }
+        if (-not [object]::ReferenceEquals($mainForm.GetValue($application, $null), $activationWindow)) {
+            throw 'A second launch must reuse the original report window.'
+        }
+    }
+    Write-Output 'PASS: Single-instance host reuses the original window and restores normal/maximized state for activation.'
+} finally { $activationWindow.Dispose() }
 $window = [Activator]::CreateInstance($assembly.GetType('RadiologyReportCopilot.ReportWindow'), $true)
 try {
     if ($window.Controls.Count -ne 1 -or $window.Controls[0] -isnot [Microsoft.Web.WebView2.WinForms.WebView2]) {

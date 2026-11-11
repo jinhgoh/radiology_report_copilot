@@ -20,6 +20,7 @@ for %%F in (Microsoft.Web.WebView2.Core.dll Microsoft.Web.WebView2.WinForms.dll 
     /reference:Microsoft.Web.WebView2.WinForms.dll ^
     /reference:System.Windows.Forms.dll ^
     /reference:System.Drawing.dll ^
+    /reference:"%SystemRoot%\Microsoft.NET\Framework64\v4.0.30319\Microsoft.VisualBasic.dll" ^
     DesktopApp.cs
 if errorlevel 1 (
     popd
