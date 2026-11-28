@@ -222,6 +222,21 @@
     return Object.fromEntries(drMeasurementKeys(species).map(key => [key, drMeasurementSlot(report, key, species)?.raw ?? null]));
   }
 
+  function syncDrHeartSize(report, species) {
+    const heading = [...report.matchAll(/^- 심음영 크기( 정상범위)?(?=\r?$(?:\r?\n)[ \t]*\*[ \t]*VHS:)/gm)];
+    if (heading.length !== 1) return report;
+    const match = heading[0];
+    const lineStart = report.indexOf('\n', match.index) + 1;
+    const lineEnd = report.indexOf('\n', lineStart);
+    const normal = drMeasurementFields(species).filter(field => field.unit === 'v').every(field => {
+      const slot = drMeasurementSlot(report, field.key, species);
+      if (!slot || slot.index < lineStart || (lineEnd !== -1 && slot.index >= lineEnd)) return false;
+      return measurementRangeStatus(Number(slot.raw), { bands: [{ ...field.range, severity: 'normal' }] }) === 'normal';
+    });
+    const title = normal ? '- 심음영 크기 정상범위' : '- 심음영 크기';
+    return report.slice(0, match.index) + title + report.slice(match.index + match[0].length);
+  }
+
   function updateDrMeasurement(report, key, raw, species) {
     if (!new RegExp(`^${numericSlot}$`).test(raw) || (raw !== '' && (!Number.isFinite(Number(raw)) || Number(raw) <= 0))) return report;
     const slot = drMeasurementSlot(report, key, species);
@@ -232,7 +247,7 @@
       const line = raw === '' ? '' : `- ${slot.field.label}: ${raw}${slot.field.unit === 'ratio' ? '' : slot.field.unit}${newline}`;
       return report.slice(0, slot.index) + line + report.slice(slot.index + (slot.length ?? 0));
     }
-    return report.slice(0, slot.index) + raw + report.slice(slot.index + slot.raw.length);
+    return syncDrHeartSize(report.slice(0, slot.index) + raw + report.slice(slot.index + slot.raw.length), species);
   }
 
   function generateImagingReport(type, species = 'dog') {
@@ -325,10 +340,14 @@
   }
 
   function kidneyFields(species = 'dog') {
-    const size = species === 'cat' ? ' length' : '/Ao';
+    const lengths = [
+      { key: 'rkSize', side: 'size', pole: 1, label: 'RK length' },
+      { key: 'lkSize', side: 'size', pole: 2, label: 'LK length' },
+    ];
+    if (species === 'cat') return lengths;
     return [
-      { key: 'rkSize', side: 'size', pole: 1, label: `RK${size}` },
-      { key: 'lkSize', side: 'size', pole: 2, label: `LK${size}` },
+      ...lengths,
+      { key: 'ao', side: 'ao', pole: 1, label: 'Ao diameter' },
       { key: 'rkPelvis', side: 'pelvis', pole: 1, label: 'RK pelvis' },
       { key: 'lkPelvis', side: 'pelvis', pole: 2, label: 'LK pelvis' },
     ];
@@ -344,46 +363,94 @@
     return { lines, start, end, newline: report.includes('\r\n') ? '\r\n' : '\n' };
   }
 
-  function kidneyLine(section, side, species) {
+  function kidneyLine(section, side) {
     if (!section) return null;
+    const label = { size: /\b[RL]K\s+length/, ao: /\bAo\s+diameter/, pelvis: /\b[RL]K\s+pelvis/, ratio: /\b[RL]K\s*\/\s*Ao/ }[side];
     const candidates = section.lines.slice(section.start, section.end)
-      .flatMap((line, offset) => (side === 'size' ? /\b[RL]K(?:\s+length|\s*\/\s*Ao)/ : /\b[RL]K\s+pelvis/).test(line) ? [section.start + offset] : []);
+      .flatMap((line, offset) => label.test(line) ? [section.start + offset] : []);
     if (!candidates.length) return { index: -1, values: ['', ''] };
     if (candidates.length !== 1) return null;
-    const suffix = side === 'pelvis' ? '\\s+pelvis' : species === 'cat' ? '\\s+length' : '\\s*\\/\\s*Ao';
+    if (side === 'ratio') {
+      const ratio = /^[ \t]*[*>][ \t]*(?:RK\/Ao= \d+(?:\.\d+)?(?:, LK\/Ao= \d+(?:\.\d+)?)?|LK\/Ao= \d+(?:\.\d+)?)[ \t]*$/;
+      return ratio.test(section.lines[candidates[0]]) ? { index: candidates[0] } : null;
+    }
+    if (side === 'ao') {
+      const match = /^[ \t]*[*>][ \t]*Ao diameter= (\d+(?:\.\d+)?|\.\d+)?mm[ \t]*$/.exec(section.lines[candidates[0]]);
+      return match ? { index: candidates[0], values: [match[1] || ''] } : null;
+    }
+    const suffix = side === 'pelvis' ? '\\s+pelvis' : '\\s+length';
     const number = '(\\d+(?:\\.\\d+)?|\\.\\d+)?';
     const match = new RegExp(`^[ \\t]*[*>][ \\t]*RK${suffix}[ \\t]*=[ \\t]*${number}[ \\t]*mm,[ \\t]*LK${suffix}[ \\t]*=[ \\t]*${number}[ \\t]*mm[ \\t]*$`).exec(section.lines[candidates[0]]);
     return match ? { index: candidates[0], values: [match[1] || '', match[2] || ''] } : null;
   }
 
-  function readKidneyMeasurements(report, species = 'dog') {
+  function readKidneyMeasurements(report, species = 'dog', dogDimensions = {}) {
     const section = kidneySection(report);
-    return Object.fromEntries(kidneyFields(species).map(field => [field.key, kidneyLine(section, field.side, species)?.values[field.pole - 1] ?? null]));
+    const sizes = kidneyLine(section, 'size');
+    const ao = kidneyLine(section, 'ao');
+    const ratio = kidneyLine(section, 'ratio');
+    return Object.fromEntries(kidneyFields(species).map(field => {
+      const line = field.side === 'size' ? sizes : field.side === 'ao' ? ao : kidneyLine(section, 'pelvis');
+      if (species === 'dog' && field.side !== 'pelvis') {
+        if (!sizes || !ao || !ratio) return [field.key, null];
+        if (line.index < 0) return [field.key, dogDimensions[field.key] ?? ''];
+      }
+      return [field.key, line?.values[field.pole - 1] ?? null];
+    }));
   }
 
-  function updateKidneyMeasurement(report, key, raw, species = 'dog') {
+  // Keep the source dimensions in the dog draft. Older reports can also supply them as measurement lines.
+  function syncKidneyRatios(report, dogDimensions = {}, change) {
+    const section = kidneySection(report);
+    const ao = kidneyLine(section, 'ao');
+    const sizes = kidneyLine(section, 'size');
+    const ratio = kidneyLine(section, 'ratio');
+    if (!sizes || !ao || !ratio || (!change && sizes.index < 0 && ao.index < 0)) return report;
+    if (sizes.index >= 0) [dogDimensions.rkSize, dogDimensions.lkSize] = sizes.values;
+    if (ao.index >= 0) dogDimensions.ao = ao.values[0];
+    if (change) dogDimensions[change.key] = change.raw;
+    const ratios = [];
+    for (const [key, side] of [['rkSize', 'RK'], ['lkSize', 'LK']]) {
+      const value = Number(dogDimensions[key]) / Number(dogDimensions.ao);
+      if (Number.isFinite(value) && value > 0) ratios.push(side + '/Ao= ' + value.toFixed(2));
+    }
+    const existing = [sizes.index, ao.index, ratio.index].filter(index => index >= 0).sort((a, b) => b - a);
+    const pelvis = kidneyLine(section, 'pelvis');
+    let insert = existing.at(-1) ?? (pelvis?.index >= 0 ? pelvis.index : section.end);
+    while (insert > section.start && !section.lines[insert - 1].trim()) insert--;
+    for (const index of existing) section.lines.splice(index, 1);
+    if (ratios.length) section.lines.splice(insert, 0, '  * ' + ratios.join(', '));
+    return finishKidneySection(section);
+  }
+
+  function updateKidneyMeasurement(report, key, raw, species = 'dog', dogDimensions = {}) {
     const field = kidneyFields(species).find(field => field.key === key);
     if (!field || !/^(?:\d+(?:\.\d+)?|\.\d+)?$/.test(raw) || (raw !== '' && !Number.isFinite(Number(raw)))) return report;
+    if (species === 'dog' && field.side !== 'pelvis') return syncKidneyRatios(report, dogDimensions, { key, raw });
     const section = kidneySection(report);
-    const line = kidneyLine(section, field.side, species);
+    const line = kidneyLine(section, field.side);
     if (!line) return report;
     line.values[field.pole - 1] = raw;
     if (line.values.every(value => value === '')) {
       if (line.index >= 0) section.lines.splice(line.index, 1);
     } else {
-      const suffix = field.side === 'pelvis' ? ' pelvis' : species === 'cat' ? ' length' : '/Ao';
+      const suffix = field.side === 'pelvis' ? ' pelvis' : ' length';
       const text = `  * RK${suffix}= ${line.values[0]}mm, LK${suffix}= ${line.values[1]}mm`;
       if (line.index >= 0) section.lines[line.index] = text;
       else {
-        const left = field.side === 'size' ? kidneyLine(section, 'pelvis', species) : null;
+        const left = field.side === 'size' ? kidneyLine(section, 'pelvis') : null;
         let index = left?.index >= 0 ? left.index : section.end;
         while (index > section.start && !section.lines[index - 1].trim()) index--;
         section.lines.splice(index, 0, text);
       }
     }
+    return finishKidneySection(section);
+  }
+
+  function finishKidneySection(section) {
     const updated = kidneySection(section.lines.join(section.newline));
     const heading = updated.lines.findIndex((text, index) => index >= updated.start && index < updated.end && text.trim() === '- 신장 크기');
-    const firstMeasurement = updated.lines.findIndex((text, index) => index >= updated.start && index < updated.end && /^[ \t]*[*>][ \t]*[RL]K(?:\s+length|\/Ao|\s+pelvis)/.test(text));
+    const firstMeasurement = updated.lines.findIndex((text, index) => index >= updated.start && index < updated.end && /^[ \t]*[*>][ \t]*(?:Ao diameter|[RL]K(?:\s+length|\/Ao|\s+pelvis))/.test(text));
     if (firstMeasurement >= 0 && heading < 0) updated.lines.splice(firstMeasurement, 0, '- 신장 크기');
     else if (firstMeasurement < 0 && heading >= 0 && !/^[ \t]*[*>]/.test(updated.lines[heading + 1] || '')) updated.lines.splice(heading, 1);
     return updated.lines.join(updated.newline);
@@ -654,9 +721,11 @@ Range colors use the requested RR <1.2 m/s. The original supplied notes above ar
     drMeasurementKeys,
     readDrMeasurements,
     updateDrMeasurement,
+    syncDrHeartSize,
     kidneyFields,
     readKidneyMeasurements,
     updateKidneyMeasurement,
+    syncKidneyRatios,
     adrenalFields,
     readAdrenalMeasurements,
     updateAdrenalMeasurement,

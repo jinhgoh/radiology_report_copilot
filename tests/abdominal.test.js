@@ -54,6 +54,7 @@ test('all six report modes preserve species drafts, isolate cardiac controls, ex
       value: '', dataset: {}, children: [], listeners: {}, attributes: {}, validity: { valid: true },
       selectionStart: 0, selectionEnd: 0,
       setSelectionRange(start, end) { this.selectionStart = start; this.selectionEnd = end; },
+      setRangeText(text, start, end) { this.value = this.value.slice(0, start) + text + this.value.slice(end); },
       classList: { toggle() {} },
       get valueAsNumber() { return this.value === '' ? NaN : Number(this.value); },
       get childElementCount() { return this.children.length; },
@@ -125,22 +126,55 @@ test('all six report modes preserve species drafts, isolate cardiac controls, ex
   assert.equal(sections[0].hidden, true);
   assert.equal(sections[1].hidden, false);
   assert.equal(get('weight').disabled, true);
-  assert.equal(get('measurements').children.length, 2);
+  assert.deepEqual(get('measurements').children.map(card => card.children[0].textContent), [
+    'Kidney measurements', 'Adrenal gland measurements',
+  ]);
   assert.equal(get('evaluations').children.length, 0);
   assert.equal(get('copy').disabled, false, 'Abdominal export accepts blank weight');
-  for (const field of EchoCore.kidneyFields('dog')) {
-    const input = get(`kidney-${field.key}`);
-    assert.equal(input.attributes['aria-describedby'], `kidney-reference-${field.key}`);
-    input.value = '4.2';
+  const enterKidney = (key, value) => {
+    const input = get(`kidney-${key}`);
+    assert.equal(input.attributes['aria-describedby'], `kidney-reference-${key}`);
+    input.value = value;
     get('form').listeners.input({ target: input });
-    assert.equal(EchoCore.readKidneyMeasurements(editor.value, 'dog')[field.key], '4.2');
-  }
-  edit(editor.value.replace('RK/Ao= 4.2mm', 'RK/Ao= 3.1mm'));
-  assert.equal(get('kidney-rkSize').value, '3.1');
+  };
+  enterKidney('rkSize', '29.7');
+  enterKidney('lkSize', '34.8');
+  enterKidney('ao', '5.0');
+  const dogKidneys = editor.value;
+  assert.match(dogKidneys, /^  \* RK\/Ao= 5\.94, LK\/Ao= 6\.96$/m);
+  assert.doesNotMatch(dogKidneys, /[RL]K length|Ao diameter/);
+  edit(dogKidneys);
+  await get('copy').listeners.click();
+  assert.equal(copied, dogKidneys);
+  get('download').listeners.click();
+  assert.equal(await exported.text(), dogKidneys);
+  get('abdominal-uncheck-all').listeners.click();
+  abdominalRegions[0].checked = true;
+  abdominalRegions[0].listeners.change();
+  assert.equal(editor.value, dogKidneys);
+  species[1].listeners.click();
+  const catGrid = get('measurements').children[0].children[1];
+  assert.deepEqual(catGrid.children.map(label => label.children[1].id), ['kidney-rkSize', 'kidney-lkSize']);
+  enterKidney('rkSize', '32.0');
+  enterKidney('lkSize', '34.8');
+  edit(editor.value.replace('RK length= 32.0mm', 'RK length= 31.5mm'));
+  assert.equal(get('kidney-rkSize').value, '31.5');
+  assert.match(editor.value, /^  \* RK length= 31\.5mm, LK length= 34\.8mm$/m);
+  assert.doesNotMatch(editor.value, /\/Ao|Ao diameter|pelvis/);
+  get('download').listeners.click();
+  assert.equal(await exported.text(), editor.value);
+  enterKidney('rkSize', '');
+  enterKidney('lkSize', '');
+  types[0].listeners.click();
+  species[0].listeners.click();
+  types[1].listeners.click();
+  assert.equal(get('kidney-rkSize').value, '29.7');
+  assert.equal(get('kidney-lkSize').value, '34.8');
+  assert.equal(get('kidney-ao').value, '5.0');
+  enterKidney('ao', '10');
+  assert.match(editor.value, /RK\/Ao= 2\.97, LK\/Ao= 3\.48/);
   for (const field of EchoCore.kidneyFields('dog')) {
-    const input = get(`kidney-${field.key}`);
-    input.value = '';
-    get('form').listeners.input({ target: input });
+    enterKidney(field.key, '');
   }
   assert.equal(editor.value, EchoCore.generateAbdominalReport());
   for (const [key, value] of Object.entries({ rtCr: '6.8', rtCd: '6.5', ltCr: '6.8', ltCd: '6.5' })) {
@@ -184,6 +218,8 @@ test('all six report modes preserve species drafts, isolate cardiac controls, ex
   types[1].listeners.click();
   assert.equal(editor.value, abdominal);
   assert.equal(get('adrenal-rtCr').value, '7.1');
+  enterKidney('rkSize', '29.7');
+  assert.equal(editor.value, abdominal);
   species[1].listeners.click();
   assert.equal(editor.value, catAbdominal);
   types[0].listeners.click();
@@ -198,6 +234,7 @@ test('all six report modes preserve species drafts, isolate cardiac controls, ex
   assert.doesNotMatch(editor.value, /Echo dog notes/);
   types[1].listeners.click();
   assert.equal(editor.value, EchoCore.generateAbdominalReport());
+  assert.equal(get('kidney-rkSize').value, '');
   const imagingDrafts = {};
   for (const button of types.slice(2)) {
     const type = button.dataset.reportChoice;
@@ -233,9 +270,11 @@ test('all six report modes preserve species drafts, isolate cardiac controls, ex
         get('form').listeners.input({ target: input });
       }
       assert.match(editor.value, /  \* VHS: 10.2v, VLAS: 2.1v/);
+      assert.ok(editor.value.includes('- 심음영 크기 정상범위'));
       edit(editor.value.replace('10.2v', '10.4v'));
       assert.equal(get('dr-VHS').value, '10.4');
       edit(editor.value.replace('10.4v', '10.8v'));
+      assert.ok(!editor.value.includes('- 심음영 크기 정상범위'));
       assert.equal(get('dr-status-VHS').textContent, '(high)');
       edit(editor.value.replace('10.8v', 'unknown'));
       assert.equal(get('dr-VHS').disabled, true);

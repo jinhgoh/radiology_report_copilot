@@ -21,6 +21,7 @@ const {
   kidneyFields,
   readKidneyMeasurements,
   updateKidneyMeasurement,
+  syncKidneyRatios,
   adrenalFields,
   readAdrenalMeasurements,
   updateAdrenalMeasurement,
@@ -29,6 +30,7 @@ const {
   generateDrSection,
   readDrMeasurements,
   updateDrMeasurement,
+  syncDrHeartSize,
   reportTypes,
   updateReportReferences,
   updateReportLviddn,
@@ -56,6 +58,7 @@ const hiddenDrSections = {};
 const abdominalRegions = ['간담도계', '소화기', '비뇨기', '비장, 내분비, 림프절', '생식기', '기타'];
 const standardAbdominalRegions = abdominalRegions.filter(region => region !== '기타');
 const hiddenAbdominalSections = {};
+let dogKidneyDimensions = {};
 
 function abdominalHeadings(report = $('report').value) {
   return [...report.matchAll(/^(간담도계|소화기|비뇨기|비장, 내분비, 림프절|생식기|기타|DX and DDX\)|by [^\r\n]+|-{3,})[ \t]*\r?$/gm)];
@@ -293,6 +296,55 @@ function buildMeasurementInputs() {
       const section = document.createElement('section');
       section.className = 'card';
       const heading = document.createElement('h2');
+      heading.textContent = 'Kidney measurements';
+      const referenceText = currentSpecies === 'cat'
+        ? 'Enter kidney lengths in mm. The urinary section shows RK and LK length.'
+        : 'Enter kidney lengths and Ao diameter in mm to calculate RK/Ao and LK/Ao. Pelvis measurements appear separately in mm.';
+      const grid = document.createElement('div');
+      grid.className = 'grid';
+      for (const field of kidneyFields(currentSpecies)) {
+        const label = document.createElement('label');
+        label.className = 'has-reference kidney-measurement';
+        const caption = document.createElement('span');
+        caption.id = `kidney-caption-${field.key}`;
+        caption.className = 'measurement-reference';
+        caption.textContent = `${field.label} (mm)`;
+        const tooltip = document.createElement('span');
+        tooltip.id = `kidney-reference-${field.key}`;
+        tooltip.className = 'measurement-tooltip';
+        tooltip.setAttribute('role', 'tooltip');
+        const reference = document.createElement('span');
+        reference.lang = 'en';
+        reference.textContent = referenceText;
+        const instructions = document.createElement('span');
+        instructions.textContent = '\n\nEdit clinical findings directly in the report.';
+        tooltip.append(reference, instructions);
+        caption.setAttribute('aria-describedby', tooltip.id);
+        caption.append(tooltip);
+        label.addEventListener('keydown', event => {
+          if (event.key === 'Escape') caption.classList.add('dismissed');
+        });
+        label.addEventListener('mouseenter', () => caption.classList.remove('dismissed'));
+        label.addEventListener('focusin', () => caption.classList.remove('dismissed'));
+        label.append(caption);
+        const input = document.createElement('input');
+        input.type = 'number';
+        input.min = '0';
+        input.step = 'any';
+        input.id = `kidney-${field.key}`;
+        input.dataset.kidney = field.key;
+        input.setAttribute('aria-labelledby', caption.id);
+        input.setAttribute('aria-describedby', tooltip.id);
+        label.append(input);
+        grid.append(label);
+      }
+      section.append(heading, grid);
+      container.append(section);
+    }
+    {
+      const section = document.createElement('section');
+      section.className = 'card';
+      const heading = document.createElement('h2');
       heading.textContent = 'Adrenal gland measurements';
       const referenceText = `${currentSpecies === 'cat' ? 'Cat: 4-5.3mm (VF)' : 'Dog: 3-6mm'}\n\n` +
         '- normal range\n' +
@@ -336,53 +388,6 @@ function buildMeasurementInputs() {
         input.step = 'any';
         input.id = `adrenal-${field.key}`;
         input.dataset.adrenal = field.key;
-        input.setAttribute('aria-labelledby', caption.id);
-        input.setAttribute('aria-describedby', tooltip.id);
-        label.append(input);
-        grid.append(label);
-      }
-      section.append(heading, grid);
-      container.append(section);
-    }
-    {
-      const section = document.createElement('section');
-      section.className = 'card';
-      const heading = document.createElement('h2');
-      heading.textContent = 'Kidney measurements';
-      const referenceText = 'Enter kidney measurements in mm. Values synchronize with the urinary section.';
-      const grid = document.createElement('div');
-      grid.className = 'grid';
-      for (const field of kidneyFields(currentSpecies)) {
-        const label = document.createElement('label');
-        label.className = 'has-reference kidney-measurement';
-        const caption = document.createElement('span');
-        caption.id = `kidney-caption-${field.key}`;
-        caption.className = 'measurement-reference';
-        caption.textContent = `${field.label} (mm)`;
-        const tooltip = document.createElement('span');
-        tooltip.id = `kidney-reference-${field.key}`;
-        tooltip.className = 'measurement-tooltip';
-        tooltip.setAttribute('role', 'tooltip');
-        const reference = document.createElement('span');
-        reference.lang = 'en';
-        reference.textContent = referenceText;
-        const instructions = document.createElement('span');
-        instructions.textContent = '\n\nEdit clinical findings directly in the report.';
-        tooltip.append(reference, instructions);
-        caption.setAttribute('aria-describedby', tooltip.id);
-        caption.append(tooltip);
-        label.addEventListener('keydown', event => {
-          if (event.key === 'Escape') caption.classList.add('dismissed');
-        });
-        label.addEventListener('mouseenter', () => caption.classList.remove('dismissed'));
-        label.addEventListener('focusin', () => caption.classList.remove('dismissed'));
-        label.append(caption);
-        const input = document.createElement('input');
-        input.type = 'number';
-        input.min = '0';
-        input.step = 'any';
-        input.id = `kidney-${field.key}`;
-        input.dataset.kidney = field.key;
         input.setAttribute('aria-labelledby', caption.id);
         input.setAttribute('aria-describedby', tooltip.id);
         label.append(input);
@@ -547,7 +552,7 @@ function syncMeasurementInputs() {
       input.placeholder = input.disabled ? 'Check report section' : '';
       input.title = input.disabled ? 'Select 비장, 내분비, 림프절 in Study regions, or restore its heading and a single numeric or blank measurement line for this side.' : '';
     }
-    for (const [key, raw] of Object.entries(readKidneyMeasurements($('report').value, currentSpecies))) {
+    for (const [key, raw] of Object.entries(readKidneyMeasurements($('report').value, currentSpecies, dogKidneyDimensions))) {
       const input = $(`kidney-${key}`);
       if (document.activeElement !== input) input.value = raw ?? '';
       const section = restorableMeasurementSection('비뇨기');
@@ -696,7 +701,7 @@ function update() {
   $('report').setAttribute('aria-label', `Editable ${modality.label} report`);
   $('report').setAttribute('lang', modality.lang);
   $('preview-help').textContent = abdominal
-    ? 'Enter adrenal and kidney measurements in the left panel or edit them directly in the report. Review each organ finding, then edit diagnoses and author. Copy report or Save TXT exports the current draft.'
+    ? 'Enter kidney and adrenal measurements in the left panel. Edit findings, diagnoses, and author in the report. Copy report or Save TXT exports the current draft.'
     : currentReportType === 'dr' ? `${$('imaging-instructions').textContent} Copy report or Save TXT exports the current draft.`
     : echo ? echoPreviewHelp
       : `Edit the ${modality.label} template directly. Enter the study region, history, technique, findings, impressions, recommendations, and author. Copy report or Save TXT exports the current draft.`;
@@ -844,7 +849,7 @@ $('form').addEventListener('input', event => {
         const headings = abdominalHeadings();
         setAbdominalRegions([...abdominalRegions.filter(name => headings.some(match => match[1] === name)), region]);
       }
-      $('report').value = updateKidneyMeasurement($('report').value, event.target.dataset.kidney, value, currentSpecies);
+      $('report').value = updateKidneyMeasurement($('report').value, event.target.dataset.kidney, value, currentSpecies, dogKidneyDimensions);
       syncMeasurementInputs();
     }
     updateExport();
@@ -873,6 +878,18 @@ $('form').addEventListener('input', event => {
 $('form').addEventListener('submit', event => event.preventDefault());
 
 $('report').addEventListener('input', () => {
+  if (currentReportType === 'dr') {
+    const editor = $('report');
+    const before = editor.value;
+    const after = syncDrHeartSize(before, currentSpecies);
+    if (after !== before) {
+      let offset = 0;
+      while (before[offset] === after[offset]) offset++;
+      const change = after.length - before.length;
+      editor.setRangeText(after.slice(offset, offset + Math.max(change, 0)),
+        offset, offset + Math.max(-change, 0), 'preserve');
+    }
+  }
   syncDrRegions();
   syncAbdominalRegions();
   syncMeasurementInputs();
@@ -917,6 +934,11 @@ document.querySelectorAll('[data-finding-section]').forEach(group => {
 });
 
 $('report').addEventListener('blur', () => {
+  if (currentReportType === 'abdominal' && currentSpecies === 'dog') {
+    $('report').value = syncKidneyRatios($('report').value, dogKidneyDimensions);
+    updateExport();
+    return;
+  }
   if (currentReportType !== 'echo') return;
   const report = $('report');
   const next = updateReportLviddn(report.value, $('weight').value, currentSpecies);
@@ -963,6 +985,7 @@ $('reset').addEventListener('click', () => {
   for (const key of Object.keys(drafts)) delete drafts[key];
   for (const key of Object.keys(hiddenDrSections)) delete hiddenDrSections[key];
   for (const key of Object.keys(hiddenAbdominalSections)) delete hiddenAbdominalSections[key];
+  dogKidneyDimensions = {};
   $('report').value = newReport();
   update();
   (currentReportType === 'echo' ? $('weight') : $('report')).focus();

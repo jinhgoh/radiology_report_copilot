@@ -113,17 +113,25 @@ input:disabled{background:#f3f6f5;color:#758680}
 #feedback:empty,#finding-feedback:empty,#source-issues:empty{display:none}
 .section-title .finding-actions{margin-bottom:4px}
 
-.report-toolbar{display:flex;align-items:center;justify-content:space-between;gap:6px 12px;margin-bottom:8px;flex-wrap:wrap}
+.report-toolbar{display:flex;align-items:center;justify-content:flex-start;gap:10px;margin-bottom:8px;flex-wrap:nowrap}
 .report-toolbar .report-type-toggle{margin-bottom:0;min-width:0}
 .report-toolbar #copy{flex:none;margin-left:auto;white-space:nowrap;padding:6px 14px}
 
-/* Keep patient controls alongside the exam choices, wrapping as space requires. */
-.report-toolbar{justify-content:flex-start;gap:6px 10px}
+/* Keep all toolbar controls on one row, tightening spacing in narrow windows. */
+.report-toolbar button{white-space:nowrap}
 .report-toolbar>.species-toggle{flex-shrink:0}
-.report-toolbar>.report-type-toggle{flex-shrink:1}
 .report-toolbar .toolbar-weight{display:flex;align-items:center;gap:6px;position:relative;flex:none;margin:0}
 .toolbar-weight label{white-space:nowrap}
 .toolbar-weight input{width:78px;margin:0;padding:4px 6px;height:28px;font-size:13px}
 .toolbar-weight .help-tooltip>span{display:block}
 .toolbar-weight #weight-policy{margin-top:6px}
 .report-toolbar #reset{white-space:nowrap}
+@media(max-width:960px){
+  .report-toolbar{gap:4px}
+  .report-toolbar .species-toggle{gap:0;padding:2px}
+  .report-toolbar .species-toggle button{min-width:0;padding:4px 3px;font-size:12px}
+  .report-toolbar .toolbar-weight{gap:3px}
+  .toolbar-weight input{width:60px;padding:4px;font-size:12px}
+  .report-toolbar #copy,.report-toolbar #copy-separator{padding:6px 4px;font-size:12px}
+  .report-toolbar #reset{font-size:11px}
+}

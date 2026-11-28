@@ -2,28 +2,65 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const core = require('../core');
 
-test('kidney measurements use species wording, preserve findings, and clear optional lines', () => {
-  for (const species of ['dog', 'cat']) {
-    for (const newline of ['\n', '\r\n']) {
-      const original = core.generateAbdominalReport().replace(/\n/g, newline);
-      let report = original;
-      for (const key of ['lkPelvis', 'rkPelvis', 'lkSize', 'rkSize']) {
-        report = core.updateKidneyMeasurement(report, key, '3.50', species);
-      }
-      const suffix = species === 'cat' ? ' length' : '/Ao';
-      assert.ok(report.includes(['- 신장 크기', `  * RK${suffix}= 3.50mm, LK${suffix}= 3.50mm`, '  * RK pelvis= 3.50mm, LK pelvis= 3.50mm'].join(newline)));
-      assert.deepEqual(core.readKidneyMeasurements(report, species), { rkSize: '3.50', lkSize: '3.50', rkPelvis: '3.50', lkPelvis: '3.50' });
-      assert.equal(core.readKidneyMeasurements(report.replace('3.50mm', '4mm'), species).rkSize, '4');
-      const malformed = report.replace('3.50mm', 'unknown');
-      const duplicate = report.replace('- 신장 크기', `- 신장 크기${newline}  * RK${suffix}= mm, LK${suffix}= mm`);
-      const missing = report.replace('비뇨기', 'Edited heading');
-      for (const unsafe of [malformed, duplicate, missing]) {
-        assert.equal(core.readKidneyMeasurements(unsafe, species).rkSize, null);
-        assert.equal(core.updateKidneyMeasurement(unsafe, 'rkSize', '5', species), unsafe);
-      }
-      assert.equal(core.updateKidneyMeasurement(report, 'rkSize', '-1', species), report);
-      for (const field of core.kidneyFields(species)) report = core.updateKidneyMeasurement(report, field.key, '', species);
-      assert.equal(report, original);
+for (const newline of ['\n', '\r\n']) {
+  const original = core.generateAbdominalReport().replace(/\n/g, newline);
+  const withMeasurements = (...lines) => original.replace('비장, 내분비, 림프절', [
+    '- 신장 크기', ...lines, '비장, 내분비, 림프절',
+  ].join(newline));
+
+  test(`dog kidney dimensions produce only the available ratios (${JSON.stringify(newline)})`, () => {
+    const dimensions = {};
+    let report = original;
+    const enter = (key, raw) => { report = core.updateKidneyMeasurement(report, key, raw, 'dog', dimensions); };
+    enter('rkSize', '29.7');
+    enter('lkSize', '34.8');
+    assert.equal(report, original);
+    enter('ao', '5.0');
+    const ratios = '  * RK/Ao= 5.94, LK/Ao= 6.96';
+    assert.equal(report, withMeasurements(ratios));
+    assert.deepEqual(core.readKidneyMeasurements(report, 'dog', dimensions), {
+      rkSize: '29.7', lkSize: '34.8', ao: '5.0', rkPelvis: '', lkPelvis: '',
+    });
+    enter('lkPelvis', '3.50');
+    const pelvis = '  * RK pelvis= mm, LK pelvis= 3.50mm';
+    enter('rkSize', '');
+    assert.equal(report, withMeasurements('  * LK/Ao= 6.96', pelvis));
+    enter('ao', '0');
+    assert.equal(report, withMeasurements(pelvis));
+    enter('ao', '5');
+    enter('rkSize', '29.7');
+    assert.equal(report, withMeasurements(ratios, pelvis));
+    enter('ao', '');
+    enter('lkPelvis', '');
+    assert.equal(report, original);
+
+    report = withMeasurements('  * RK length= 29.7mm, LK length= 34.8mm', '  * Ao diameter= 5.0mm', ratios);
+    const imported = {};
+    assert.equal(core.syncKidneyRatios(report, imported), withMeasurements(ratios));
+    assert.deepEqual(imported, { rkSize: '29.7', lkSize: '34.8', ao: '5.0' });
+    for (const unsafe of [withMeasurements(ratios, ratios), withMeasurements('  * RK/Ao= see notes'), report.replace('비뇨기', 'Edited heading')]) {
+      assert.equal(core.readKidneyMeasurements(unsafe, 'dog', imported).rkSize, null);
+      assert.equal(core.updateKidneyMeasurement(unsafe, 'rkSize', '40', 'dog', imported), unsafe);
+      assert.equal(imported.rkSize, '29.7');
     }
-  }
-});
+  });
+
+  test(`cat kidney fields synchronize just the two lengths (${JSON.stringify(newline)})`, () => {
+    assert.deepEqual(core.kidneyFields('cat').map(field => field.key), ['rkSize', 'lkSize']);
+    let report = core.updateKidneyMeasurement(original, 'lkSize', '34.8', 'cat');
+    report = core.updateKidneyMeasurement(report, 'rkSize', '29.7', 'cat');
+    assert.equal(report, withMeasurements('  * RK length= 29.7mm, LK length= 34.8mm'));
+    assert.deepEqual(core.readKidneyMeasurements(report.replace('29.7mm', '30mm'), 'cat'), { rkSize: '30', lkSize: '34.8' });
+    assert.equal(core.updateKidneyMeasurement(report, 'ao', '5', 'cat'), report);
+    assert.equal(core.updateKidneyMeasurement(report, 'rkSize', '-1', 'cat'), report);
+    for (const unsafe of [
+      report.replace('29.7mm', 'unknown'), report.replace('- 신장 크기', `- 신장 크기${newline}  * RK length= mm, LK length= mm`),
+      report.replace('비뇨기', 'Edited heading'),
+    ]) {
+      assert.equal(core.readKidneyMeasurements(unsafe, 'cat').rkSize, null);
+      assert.equal(core.updateKidneyMeasurement(unsafe, 'rkSize', '5', 'cat'), unsafe);
+    }
+    report = core.updateKidneyMeasurement(report, 'rkSize', '', 'cat');
+    assert.equal(core.updateKidneyMeasurement(report, 'lkSize', '', 'cat'), original);
+  });
+}
