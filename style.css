@@ -41,6 +41,8 @@ input[readonly]{background:#edf3ef;color:#497c65}
 #measurements .measurement-reference:hover .measurement-tooltip,#measurements label:focus-within .measurement-tooltip,#measurements .dr-heart-measurement:hover .measurement-tooltip,#measurements .adrenal-measurement:hover .measurement-tooltip,#measurements .kidney-measurement:hover .measurement-tooltip{display:block}
 #measurements .measurement-reference.dismissed .measurement-tooltip{display:none}
 #measurement-lviddn{min-width:0;padding:4px 6px;font-size:13px;font-weight:400;font-variant-numeric:tabular-nums;color:#497c65}
+#kidney-row-rkRatio{grid-column:1}
+#measurements .kidney-measurement output{min-height:28px;padding:6px;font-size:13px;font-variant-numeric:tabular-nums;background:#edf3ef;border-radius:7px}
 input:disabled{background:#f3f6f5;color:#758680}
 .evaluation-panel>summary{color:#183634;font-size:16px}
 .evaluation-panel>summary h2{display:inline;margin:0}
@@ -96,6 +98,7 @@ input:disabled{background:#f3f6f5;color:#758680}
 .dr-region-options .finding-option{align-items:center;gap:6px;padding:4px 8px;white-space:nowrap}
 .dr-region-options input{margin:0}
 .dr-additional-measurements>summary{font-size:13px;font-weight:600;padding:4px 0;margin-bottom:8px}
+.dr-additional-measurements .card>summary{font-size:16px;font-weight:700;color:#183634}
 @media(max-width:500px){h2:has(.help){position:relative}.help{position:static}.help .help-tooltip{left:0;right:auto;width:250px;max-width:calc(100vw - 64px)}}
 
 .evaluation-result > h3:first-child{margin:0;font-size:13px}

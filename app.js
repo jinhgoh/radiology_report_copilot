@@ -22,6 +22,7 @@ const {
   readKidneyMeasurements,
   updateKidneyMeasurement,
   syncKidneyRatios,
+  kidneyRatio,
   adrenalFields,
   readAdrenalMeasurements,
   updateAdrenalMeasurement,
@@ -31,6 +32,8 @@ const {
   readDrMeasurements,
   updateDrMeasurement,
   syncDrHeartSize,
+  syncDrKidneySize,
+  syncDrIntestineSize,
   reportTypes,
   updateReportReferences,
   updateReportLviddn,
@@ -59,6 +62,11 @@ const abdominalRegions = ['간담도계', '소화기', '비뇨기', '비장, 내
 const standardAbdominalRegions = abdominalRegions.filter(region => region !== '기타');
 const hiddenAbdominalSections = {};
 let dogKidneyDimensions = {};
+const kidneyRatioRange = { min: 5.5, max: 9.1, severity: 'normal' };
+const kidneyOutputs = [
+  { key: 'rkRatio', label: 'RK/Ao', source: 'rkSize' },
+  { key: 'lkRatio', label: 'LK/Ao', source: 'lkSize' },
+];
 
 function abdominalHeadings(report = $('report').value) {
   return [...report.matchAll(/^(간담도계|소화기|비뇨기|비장, 내분비, 림프절|생식기|기타|DX and DDX\)|by [^\r\n]+|-{3,})[ \t]*\r?$/gm)];
@@ -147,6 +155,16 @@ function drHeadings() {
 function syncDrRegions() {
   if (currentReportType !== 'dr') return;
   const headings = drHeadings();
+  const additional = $('measurements').children[1];
+  for (const panel of Array.from(additional.children).slice(1)) {
+    const region = panel.dataset.region;
+    const selected = headings.some(match => match[1] === region);
+    const previous = panel.dataset.selected;
+    if (previous === String(selected)) continue;
+    panel.dataset.selected = String(selected);
+    panel.open = selected;
+    if (selected) additional.open = true;
+  }
   document.querySelectorAll('[data-dr-region]').forEach(input => {
     input.checked = headings.some(match => match[1] === input.dataset.drRegion);
   });
@@ -240,9 +258,10 @@ function buildMeasurementInputs() {
     for (const [region, title] of [['흉부', 'Chest'], ['복부', 'Abdomen'], ['후지', 'Hindlimbs'], ['두부', 'Head / neck']]) {
     const fields = drMeasurementFields(currentSpecies).filter(field => field.region === region);
     if (!fields.length) continue;
-    const section = document.createElement('section');
+    const section = document.createElement('details');
+    section.dataset.region = region;
     section.className = 'card';
-    const heading = document.createElement('h2');
+    const heading = document.createElement('summary');
     heading.textContent = title;
     section.append(heading);
     const grid = document.createElement('div');
@@ -297,27 +316,35 @@ function buildMeasurementInputs() {
       section.className = 'card';
       const heading = document.createElement('h2');
       heading.textContent = 'Kidney measurements';
-      const referenceText = currentSpecies === 'cat'
+      const cat = currentSpecies === 'cat';
+      const sizeRange = cat ? 'Cat kidney length: 3.2-4.1cm(-4.4cm)<4.5cm(vf)\n32-41mm (-44mm) <45mm (vf)'
+        : `Dog KD/Ao (RK/Ao, LK/Ao): ${kidneyRatioRange.min}-${kidneyRatioRange.max}`;
+      const pelvisRange = cat ? 'Cat renal pelvis: <1-3mm' : 'Dog renal pelvis: <2mm(개만?)';
+      const guidance = cat
         ? 'Enter kidney lengths in mm. The urinary section shows RK and LK length.'
         : 'Enter kidney lengths and Ao diameter in mm to calculate RK/Ao and LK/Ao. Pelvis measurements appear separately in mm.';
       const grid = document.createElement('div');
       grid.className = 'grid';
-      for (const field of kidneyFields(currentSpecies)) {
+      const fields = kidneyFields(currentSpecies);
+      if (!cat) fields.splice(fields.findIndex(field => field.side === 'pelvis'), 0, ...kidneyOutputs);
+      for (const field of fields) {
         const label = document.createElement('label');
+        label.id = `kidney-row-${field.key}`;
         label.className = 'has-reference kidney-measurement';
         const caption = document.createElement('span');
         caption.id = `kidney-caption-${field.key}`;
         caption.className = 'measurement-reference';
-        caption.textContent = `${field.label} (mm)`;
+        caption.textContent = field.source ? field.label : `${field.label} (mm)`;
         const tooltip = document.createElement('span');
         tooltip.id = `kidney-reference-${field.key}`;
         tooltip.className = 'measurement-tooltip';
         tooltip.setAttribute('role', 'tooltip');
         const reference = document.createElement('span');
         reference.lang = 'en';
-        reference.textContent = referenceText;
+        const ranges = field.side === 'pelvis' ? [pelvisRange, sizeRange] : [sizeRange, pelvisRange];
+        reference.textContent = [...ranges, 'Ureter: 2.0-2.5mm / 0.3-0.4mm'].join('\n');
         const instructions = document.createElement('span');
-        instructions.textContent = '\n\nEdit clinical findings directly in the report.';
+        instructions.textContent = `\n\n${guidance}\nEdit clinical findings directly in the report.`;
         tooltip.append(reference, instructions);
         caption.setAttribute('aria-describedby', tooltip.id);
         caption.append(tooltip);
@@ -327,6 +354,20 @@ function buildMeasurementInputs() {
         label.addEventListener('mouseenter', () => caption.classList.remove('dismissed'));
         label.addEventListener('focusin', () => caption.classList.remove('dismissed'));
         label.append(caption);
+        if (field.source) {
+          const status = document.createElement('span');
+          status.id = `kidney-status-${field.key}`;
+          status.className = 'measurement-status';
+          const output = document.createElement('output');
+          output.id = `kidney-${field.key}`;
+          output.tabIndex = 0;
+          output.setAttribute('for', `kidney-${field.source} kidney-ao`);
+          output.setAttribute('aria-labelledby', caption.id);
+          output.setAttribute('aria-describedby', `${status.id} ${tooltip.id}`);
+          label.append(status, output);
+          grid.append(label);
+          continue;
+        }
         const input = document.createElement('input');
         input.type = 'number';
         input.min = '0';
@@ -500,10 +541,14 @@ function syncDrClassification(key) {
   const rangeStatus = measurementRangeStatus(
     input.disabled || !input.validity.valid ? NaN : input.valueAsNumber,
     { bands: normal ? [{ severity: 'normal', ...normal }] : [] });
-  const row = $(`dr-row-${key}`);
+  showRangeStatus('dr', key, rangeStatus);
+}
+
+function showRangeStatus(prefix, key, rangeStatus) {
+  const row = $(`${prefix}-row-${key}`);
   row.dataset.rangeStatus = rangeStatus || '';
   row.classList.toggle('has-classification', Boolean(rangeStatus));
-  const status = $(`dr-status-${key}`);
+  const status = $(`${prefix}-status-${key}`);
   status.textContent = rangeStatus ? `(${rangeStatus})` : '';
   status.hidden = !rangeStatus;
 }
@@ -552,7 +597,8 @@ function syncMeasurementInputs() {
       input.placeholder = input.disabled ? 'Check report section' : '';
       input.title = input.disabled ? 'Select 비장, 내분비, 림프절 in Study regions, or restore its heading and a single numeric or blank measurement line for this side.' : '';
     }
-    for (const [key, raw] of Object.entries(readKidneyMeasurements($('report').value, currentSpecies, dogKidneyDimensions))) {
+    const dimensions = readKidneyMeasurements($('report').value, currentSpecies, dogKidneyDimensions);
+    for (const [key, raw] of Object.entries(dimensions)) {
       const input = $(`kidney-${key}`);
       if (document.activeElement !== input) input.value = raw ?? '';
       const section = restorableMeasurementSection('비뇨기');
@@ -561,6 +607,7 @@ function syncMeasurementInputs() {
       input.placeholder = input.disabled ? 'Check report section' : '';
       input.title = input.disabled ? 'Select 비뇨기 in Study regions, or restore its heading and a single numeric or blank measurement line for this side.' : '';
     }
+    if (currentSpecies === 'dog') syncKidneyOutputs();
     return;
   }
   if (currentReportType !== 'echo') return;
@@ -637,6 +684,18 @@ function syncEvaluations() {
     }
     section.append(details);
     container.append(section);
+  }
+}
+
+function syncKidneyOutputs() {
+  const read = key => {
+    const input = $(`kidney-${key}`);
+    return input.disabled || !input.validity.valid ? NaN : input.valueAsNumber;
+  };
+  for (const { key, source } of kidneyOutputs) {
+    const value = kidneyRatio(read(source), read('ao'));
+    $(`kidney-${key}`).value = value;
+    showRangeStatus('kidney', key, measurementRangeStatus(Number(value), { bands: [kidneyRatioRange] }));
   }
 }
 
@@ -851,6 +910,8 @@ $('form').addEventListener('input', event => {
       }
       $('report').value = updateKidneyMeasurement($('report').value, event.target.dataset.kidney, value, currentSpecies, dogKidneyDimensions);
       syncMeasurementInputs();
+    } else if (currentSpecies === 'dog') {
+      syncKidneyOutputs();
     }
     updateExport();
     return;
@@ -880,9 +941,12 @@ $('form').addEventListener('submit', event => event.preventDefault());
 $('report').addEventListener('input', () => {
   if (currentReportType === 'dr') {
     const editor = $('report');
-    const before = editor.value;
-    const after = syncDrHeartSize(before, currentSpecies);
-    if (after !== before) {
+    for (const syncTitle of [syncDrHeartSize, syncDrKidneySize,
+      (report, species) => syncDrIntestineSize(report, species, 'smallIntestine'),
+      (report, species) => syncDrIntestineSize(report, species, 'largeIntestine')]) {
+      const before = editor.value;
+      const after = syncTitle(before, currentSpecies);
+      if (after === before) continue;
       let offset = 0;
       while (before[offset] === after[offset]) offset++;
       const change = after.length - before.length;

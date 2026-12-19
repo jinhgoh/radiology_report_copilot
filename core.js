@@ -170,7 +170,10 @@
         field(`${vessel}9`, `${vessel} / 9th rib width`, '흉부', 'ratio', `${vessel} < 9th rib width (ratio < 1.0).`, upper(1)),
       ]) : []),
       field('mediastinum', 'Vertebral body / mediastinum width', '흉부', 'ratio', `Vertebral body / mediastinum width < ${cat ? '1.0' : '2.0'}.`, upper(cat ? 1 : 2)),
-      field('kidney', 'Kidney LK/L2', '복부', 'ratio', cat ? 'Intact cat LK/L2: 2.1~3.2\nNeutered cat LK/L2: 1.9~2.6' : 'LK/L2: 2.5-3.5', cat ? null : { min: 2.5, max: 3.5 }),
+      ...[['kidney', 'LK/L2'], ['rightKidney', 'RK/L2']].map(([key, ratio]) =>
+        field(key, `Kidney ${ratio}`, '복부', 'ratio',
+          cat ? `Intact cat ${ratio}: 2.1-3.2\nNeutered cat ${ratio}: 1.9-2.6` : `${ratio}: 2.5-3.5`,
+          cat ? null : { min: 2.5, max: 3.5 })),
       field('smallIntestine', cat ? 'Small intestine / L2 end plate' : 'Small intestine / L5 width', '복부', 'ratio', cat ? 'Small intestine / L2 end plate ratio < 2.0 or diameter < 12mm.' : 'Small intestine / L5 width ratio < 1.6.', upper(cat ? 2 : 1.6)),
       ...(cat ? [field('smallIntestineMm', 'Small intestine diameter', '복부', 'mm', 'Diameter < 12mm or small intestine / L2 end plate ratio < 2.0.', upper(12))] : []),
       field('largeIntestine', cat ? 'Large intestine / L5 length' : 'Large intestine / L7 length', '복부', 'ratio', cat ? 'Large intestine / L5 length ratio < 1.5.' : 'Large intestine / L7 length ratio < 1.0.\nRanges vary between books (책마다 다름).', upper(cat ? 1.5 : 1)),
@@ -193,6 +196,86 @@
     return [region, ...lines, '- ', '', ''].join('\n');
   }
 
+  const drKidneyKeys = ['rightKidney', 'kidney'];
+
+  function drKidneyBlock(body, start, key) {
+    const headings = [...body.matchAll(/^- 신장 크기( 정상 범위)?\r?\n/gm)];
+    const mentions = body.match(/[RL]K\/L2/g) || [];
+    if (headings.length !== 1) return null;
+    const heading = headings[0];
+    const line = body.slice(heading.index + heading[0].length).match(/^  \* ([^\r\n]*)(\r?\n|$)/);
+    if (!line) return null;
+    const values = { rightKidney: '', kidney: '' };
+    const seen = new Set();
+    for (const part of line[1].split(',')) {
+      const match = part.trim().match(new RegExp('^([RL])K/L2 length:[ \\t]*(' + numericSlot + ')$'));
+      if (!match || seen.has(match[1])) return null;
+      seen.add(match[1]);
+      values[match[1] === 'R' ? 'rightKidney' : 'kidney'] = match[2];
+    }
+    if (mentions.length !== seen.size) return null;
+    return { raw: values[key], values, index: start + heading.index,
+      length: heading[0].length + line[0].length, newline: line[2] };
+  }
+
+  function drKidneyTitle(values, species) {
+    // Without neuter status, require both feline reference intervals to agree.
+    const range = species === 'cat' ? { min: 2.1, max: 2.6 }
+      : drMeasurementFields(species).find(field => field.key === 'kidney').range;
+    const normal = drKidneyKeys.every(key => values[key] >= range.min && values[key] <= range.max);
+    return normal ? '- 신장 크기 정상 범위' : '- 신장 크기';
+  }
+
+  function syncDrKidneySize(report, species) {
+    const slot = drMeasurementSlot(report, 'kidney', species);
+    if (!slot?.values) return report;
+    return report.slice(0, slot.index) + report.slice(slot.index).replace(/^- 신장 크기( 정상 범위)?/, drKidneyTitle(slot.values, species));
+  }
+
+  const intestineTitles = {
+    smallIntestine: '- 소장 직경', smallIntestineMm: '- 소장 직경', largeIntestine: '- 대장 직경',
+  };
+
+  function intestineFields(key, species) {
+    return drMeasurementFields(species).filter(field => intestineTitles[field.key] === intestineTitles[key]);
+  }
+
+  function intestineBlock(body, start, key, species) {
+    const fields = intestineFields(key, species);
+    const headings = [...body.matchAll(new RegExp('^' + intestineTitles[key] + '( 정상 범위)?\\r?\\n', 'gm'))];
+    if (headings.length !== 1) return null;
+    const heading = headings[0];
+    const line = body.slice(heading.index + heading[0].length).match(/^  \* ([^\r\n]*)(\r?\n|$)/);
+    if (!line) return null;
+    const values = {};
+    for (const part of line[1].split(',')) {
+      const field = fields.find(item => part.trim().startsWith(item.label + ':'));
+      if (!field || field.key in values) return null;
+      const unit = field.unit === 'ratio' ? '' : field.unit;
+      const match = part.trim().slice(field.label.length + 1).trim().match(new RegExp('^(' + numericSlot + ') *' + unit + '$'));
+      if (!match) return null;
+      values[field.key] = match[1];
+    }
+    for (const field of fields) {
+      if (body.split(field.label).length - 1 !== Number(field.key in values)) return null;
+    }
+    return { raw: values[key] ?? '', values, index: start + heading.index, title: heading[0].trimEnd(),
+      length: heading[0].length + line[0].length, newline: line[2] };
+  }
+
+  function intestineTitle(key, species, values) {
+    const entered = intestineFields(key, species).filter(field => values[field.key]);
+    const normal = entered.length && entered.every(field =>
+      measurementRangeStatus(Number(values[field.key]), { bands: [{ ...field.range, severity: 'normal' }] }) === 'normal');
+    return intestineTitles[key] + (normal ? ' 정상 범위' : '');
+  }
+
+  function syncDrIntestineSize(report, species, key) {
+    const slot = drMeasurementSlot(report, key, species);
+    if (!slot?.values) return report;
+    return report.slice(0, slot.index) + intestineTitle(key, species, slot.values) + report.slice(slot.index + slot.title.length);
+  }
+
   function drMeasurementSlot(report, key, species) {
     const field = drMeasurementFields(species).find(field => field.key === key);
     if (!field) return null;
@@ -202,6 +285,12 @@
     const label = field.label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const unit = field.unit === 'ratio' ? '' : field.unit;
     const sectionStart = section.index + section[0].length - section[1].length;
+    if (intestineTitles[key] && section[1].includes(intestineTitles[key])) {
+      return intestineBlock(section[1], sectionStart, key, species);
+    }
+    if (drKidneyKeys.includes(key) && /신장 크기|[RL]K\/L2 length/.test(section[1])) {
+      return drKidneyBlock(section[1], sectionStart, key);
+    }
     if (!['VHS', 'VLAS', 'VHW'].includes(key)) {
       const mentions = [...section[1].matchAll(new RegExp(label, 'g'))];
       if (!mentions.length) return { raw: '', index: sectionStart, insert: true, field };
@@ -241,6 +330,35 @@
     if (!new RegExp(`^${numericSlot}$`).test(raw) || (raw !== '' && (!Number.isFinite(Number(raw)) || Number(raw) <= 0))) return report;
     const slot = drMeasurementSlot(report, key, species);
     if (!slot) return report;
+    if (drKidneyKeys.includes(key) || intestineTitles[key]) {
+      const newline = report.includes('\r\n') ? '\r\n' : '\n';
+      const fields = intestineTitles[key] ? intestineFields(key, species) : null;
+      let { index, values } = slot;
+      if (values) {
+        report = report.slice(0, index) + report.slice(index + slot.length);
+      } else {
+        // Fold older separate measurement lines into the group on the next input edit.
+        const keys = fields ? fields.map(field => field.key) : drKidneyKeys;
+        const slots = keys.map(side => drMeasurementSlot(report, side, species));
+        if (slots.some(line => !line)) return report;
+        values = Object.fromEntries(slots.map(line => [line.field.key, line.raw]));
+        const lines = slots.filter(line => !line.insert).sort((a, b) => b.index - a.index);
+        for (const line of lines) {
+          index = line.index;
+          report = report.slice(0, index) + report.slice(index + line.length);
+        }
+      }
+      values[key] = raw;
+      const parts = fields ? fields.filter(field => values[field.key]).map(field =>
+        field.label + ': ' + values[field.key] + (field.unit === 'ratio' ? '' : field.unit)) : [];
+      if (values.rightKidney) parts.push('RK/L2 length: ' + values.rightKidney);
+      if (values.kidney) parts.push('LK/L2 length: ' + values.kidney);
+      if (!parts.length) return report;
+      const ending = index < report.length ? newline : slot.newline ?? newline;
+      const title = fields ? intestineTitle(key, species, values) : drKidneyTitle(values, species);
+      const block = title + newline + '  * ' + parts.join(', ') + ending;
+      return report.slice(0, index) + block + report.slice(index);
+    }
     if (slot.field) {
       if (slot.insert && raw === '') return report;
       const newline = slot.insert ? (report.includes('\r\n') ? '\r\n' : '\n') : slot.newline;
@@ -399,6 +517,11 @@
     }));
   }
 
+  function kidneyRatio(length, ao) {
+    const value = Number(length) / Number(ao);
+    return Number.isFinite(value) && value > 0 ? value.toFixed(2) : '';
+  }
+
   // Keep the source dimensions in the dog draft. Older reports can also supply them as measurement lines.
   function syncKidneyRatios(report, dogDimensions = {}, change) {
     const section = kidneySection(report);
@@ -411,8 +534,8 @@
     if (change) dogDimensions[change.key] = change.raw;
     const ratios = [];
     for (const [key, side] of [['rkSize', 'RK'], ['lkSize', 'LK']]) {
-      const value = Number(dogDimensions[key]) / Number(dogDimensions.ao);
-      if (Number.isFinite(value) && value > 0) ratios.push(side + '/Ao= ' + value.toFixed(2));
+      const value = kidneyRatio(dogDimensions[key], dogDimensions.ao);
+      if (value) ratios.push(side + '/Ao= ' + value);
     }
     const existing = [sizes.index, ao.index, ratio.index].filter(index => index >= 0).sort((a, b) => b - a);
     const pelvis = kidneyLine(section, 'pelvis');
@@ -722,10 +845,13 @@ Range colors use the requested RR <1.2 m/s. The original supplied notes above ar
     readDrMeasurements,
     updateDrMeasurement,
     syncDrHeartSize,
+    syncDrKidneySize,
+    syncDrIntestineSize,
     kidneyFields,
     readKidneyMeasurements,
     updateKidneyMeasurement,
     syncKidneyRatios,
+    kidneyRatio,
     adrenalFields,
     readAdrenalMeasurements,
     updateAdrenalMeasurement,

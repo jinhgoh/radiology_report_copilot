@@ -45,6 +45,23 @@ test('ADG entries add one size heading and clearing all values restores the find
   }
 });
 
+test('DR kidney ratios share criteria and can be edited independently', () => {
+  for (const species of ['dog', 'cat']) {
+    const fields = EchoCore.drMeasurementFields(species);
+    const left = fields.find(field => field.key === 'kidney');
+    const right = fields.find(field => field.key === 'rightKidney');
+    assert.deepEqual(right.range, left.range);
+    assert.equal(right.reference, left.reference.replaceAll('LK/L2', 'RK/L2'));
+    const original = EchoCore.generateDrSection('복부', species);
+    const one = EchoCore.updateDrMeasurement(original, left.key, '2.6', species);
+    const both = EchoCore.updateDrMeasurement(one, right.key, '2.8', species);
+    const edited = EchoCore.readDrMeasurements(both.replace('2.8', '3.1'), species);
+    assert.equal(edited.rightKidney, '3.1');
+    assert.equal(edited.kidney, '2.6');
+    assert.equal(EchoCore.updateDrMeasurement(both, right.key, '', species), one);
+  }
+});
+
 test('all six report modes preserve species drafts, isolate cardiac controls, export and reset', async () => {
   const nodes = new Map();
   let copied, exported, downloaded;
@@ -137,9 +154,21 @@ test('all six report modes preserve species drafts, isolate cardiac controls, ex
     input.value = value;
     get('form').listeners.input({ target: input });
   };
+  const kidneyReference = key => get('kidney-reference-' + key).children[0].textContent;
+  assert.ok(kidneyReference('rkSize').startsWith('Dog KD/Ao (RK/Ao, LK/Ao): 5.5-9.1'));
+  assert.ok(kidneyReference('ao').includes('5.5-9.1'));
+  assert.ok(kidneyReference('lkPelvis').startsWith('Dog renal pelvis: <2mm(개만?)'));
+  assert.ok(kidneyReference('rkPelvis').includes('Ureter: 2.0-2.5mm / 0.3-0.4mm'));
   enterKidney('rkSize', '29.7');
   enterKidney('lkSize', '34.8');
   enterKidney('ao', '5.0');
+  const checkRatio = (key, value, status) => {
+    assert.equal(get('kidney-' + key).value, value);
+    assert.equal(get('kidney-row-' + key).dataset.rangeStatus, status);
+    assert.equal(get('kidney-status-' + key).textContent, status ? `(${status})` : '');
+  };
+  checkRatio('rkRatio', '5.94', 'normal');
+  checkRatio('lkRatio', '6.96', 'normal');
   const dogKidneys = editor.value;
   assert.match(dogKidneys, /^  \* RK\/Ao= 5\.94, LK\/Ao= 6\.96$/m);
   assert.doesNotMatch(dogKidneys, /[RL]K length|Ao diameter/);
@@ -154,6 +183,9 @@ test('all six report modes preserve species drafts, isolate cardiac controls, ex
   assert.equal(editor.value, dogKidneys);
   species[1].listeners.click();
   const catGrid = get('measurements').children[0].children[1];
+  assert.ok(kidneyReference('lkSize').startsWith('Cat kidney length: 3.2-4.1cm(-4.4cm)<4.5cm(vf)'));
+  assert.ok(kidneyReference('rkSize').includes('Cat renal pelvis: <1-3mm'));
+  assert.ok(kidneyReference('rkSize').includes('Ureter: 2.0-2.5mm / 0.3-0.4mm'));
   assert.deepEqual(catGrid.children.map(label => label.children[1].id), ['kidney-rkSize', 'kidney-lkSize']);
   enterKidney('rkSize', '32.0');
   enterKidney('lkSize', '34.8');
@@ -173,6 +205,17 @@ test('all six report modes preserve species drafts, isolate cardiac controls, ex
   assert.equal(get('kidney-ao').value, '5.0');
   enterKidney('ao', '10');
   assert.match(editor.value, /RK\/Ao= 2\.97, LK\/Ao= 3\.48/);
+  checkRatio('rkRatio', '2.97', 'low');
+  enterKidney('rkSize', '55');
+  enterKidney('lkSize', '91');
+  checkRatio('rkRatio', '5.50', 'normal');
+  checkRatio('lkRatio', '9.10', 'normal');
+  enterKidney('lkSize', '91.1');
+  enterKidney('rkSize', '');
+  checkRatio('rkRatio', '', '');
+  checkRatio('lkRatio', '9.11', 'high');
+  enterKidney('ao', '0');
+  checkRatio('lkRatio', '', '');
   for (const field of EchoCore.kidneyFields('dog')) {
     enterKidney(field.key, '');
   }
@@ -253,7 +296,14 @@ test('all six report modes preserve species drafts, isolate cardiac controls, ex
       ]);
       const additional = get('measurements').children[1];
       assert.equal(additional.children[0].textContent, 'More measurements');
-      assert.equal(Boolean(additional.open), false);
+      assert.equal(additional.open, true);
+      const chest = additional.children.find(panel => panel.dataset.region === '흉부');
+      assert.equal(chest.open, true);
+      chest.open = false;
+      additional.open = false;
+      edit(editor.value);
+      assert.equal(chest.open, false);
+      assert.equal(additional.open, false);
       assert.equal(additional.children.length, 5);
       assert.equal(get('imaging-reference').hidden, false);
       assert.equal(get('imaging-reference').textContent,
@@ -413,6 +463,11 @@ test('all six report modes preserve species drafts, isolate cardiac controls, ex
       input.listeners.change();
       const region = input.dataset.drRegion;
       assert.equal(editor.value, wrap(section(region)));
+      const additional = get('measurements').children[1];
+      for (const panel of additional.children.slice(1)) {
+        assert.equal(panel.open, panel.dataset.region === region);
+        if (panel.open) assert.equal(additional.open, true);
+      }
     }
   }
   species[0].listeners.click();
