@@ -2,8 +2,12 @@
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
-const files = new Set(['index.html', 'style.css', 'app.js', 'desktop-controls.js', 'core.js', 'evaluations.js', 'reference-data.js', 'assets/RadiologyReportCopilot.ico']);
-const mime = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.ico': 'image/x-icon' };
+const files = new Set([
+  'index.html', 'style.css', 'app.js', 'desktop-controls.js', 'core.js', 'evaluations.js', 'reference-data.js',
+  'assets/RadiologyReportCopilot.ico', 'assets/mmvd-staging.png', 'assets/ph-assessment.png',
+  'assets/hcm-stages.png', 'assets/hcm-wall-thickness.png', 'assets/diastolic-dog.png', 'assets/diastolic-cat.png',
+]);
+const mime = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.ico': 'image/x-icon', '.png': 'image/png' };
 const server = http.createServer((req, res) => {
   const name = new URL(req.url, 'http://localhost').pathname.slice(1) || 'index.html';
   if (!files.has(name)) { res.writeHead(404); res.end('Not found'); return; }

@@ -9,7 +9,7 @@ const REFERENCE_DATA = require('../reference-data');
 test('checkbox input followed by change adds and removes the sentence', () => {
   function element() {
     return {
-      value: '', dataset: {}, validity: { valid: true }, listeners: {},
+      value: '', dataset: {}, validity: { valid: true }, listeners: {}, children: [],
       classList: { toggle() {} },
       append() {}, replaceChildren() {}, querySelectorAll() { return []; }, setAttribute() {}, removeAttribute() {},
       setCustomValidity() {}, checkValidity() { return true; },

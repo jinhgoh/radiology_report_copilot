@@ -114,6 +114,32 @@ test('all six report modes preserve species drafts, isolate cardiac controls, ex
   const editor = get('report');
   const setWeight = value => { get('weight').value = value; get('form').listeners.input({ target: get('weight') }); };
   const edit = value => { editor.value = value; editor.listeners.input(); editor.listeners.blur(); };
+  const layer = get('report-colors');
+  const highlights = () => layer.children.filter(node => node.dataset).map(node => [node.textContent, node.dataset.rangeStatus]);
+  const blank = editor.value;
+  setWeight('8.6');
+  get('measurement-LVDs').value = '18';
+  get('form').listeners.input({ target: get('measurement-LVDs') });
+  assert.deepEqual(highlights(), [['LVDs: 18 mm', 'high']]);
+  edit(editor.value + '\n<note>18 mm</note>');
+  assert.equal(layer.children.map(node => node.textContent ?? node).join(''), editor.value);
+  await get('copy').listeners.click();
+  assert.equal(copied, editor.value);
+  get('download').listeners.click();
+  assert.equal(await exported.text(), editor.value);
+  editor.scrollTop = 42;
+  editor.listeners.scroll();
+  assert.equal(layer.scrollTop, 42);
+  setWeight('30');
+  assert.deepEqual(highlights(), [['LVDs: 18 mm', 'low']]);
+  get('m-mode-unit-cm').listeners.click();
+  assert.deepEqual(highlights(), [['LVDs: 1.8 cm', 'low']]);
+  get('m-mode-unit-mm').listeners.click();
+  edit(editor.value.replace('18 mm', '28 mm'));
+  assert.deepEqual(highlights(), [['LVDs: 28 mm', 'high']]);
+  setWeight('');
+  assert.equal(layer.hidden, true);
+  edit(blank);
   const checkDrStatuses = (key, cases) => {
     const original = editor.value;
     for (const [value, expected] of cases) {
@@ -170,9 +196,14 @@ test('all six report modes preserve species drafts, isolate cardiac controls, ex
   checkRatio('rkRatio', '5.94', 'normal');
   checkRatio('lkRatio', '6.96', 'normal');
   const dogKidneys = editor.value;
+  assert.match(dogKidneys, /^- 양측 신장 크기 정상 범위$/m);
   assert.match(dogKidneys, /^  \* RK\/Ao= 5\.94, LK\/Ao= 6\.96$/m);
   assert.doesNotMatch(dogKidneys, /[RL]K length|Ao diameter/);
-  edit(dogKidneys);
+  edit(dogKidneys.replace('5.94', '5.49'));
+  assert.deepEqual(highlights(), [['RK/Ao= 5.49', 'low']]);
+  assert.match(editor.value, /^- 신장 크기$/m);
+  edit(editor.value.replace('5.49', '5.94'));
+  assert.equal(editor.value, dogKidneys);
   await get('copy').listeners.click();
   assert.equal(copied, dogKidneys);
   get('download').listeners.click();
@@ -189,7 +220,9 @@ test('all six report modes preserve species drafts, isolate cardiac controls, ex
   assert.deepEqual(catGrid.children.map(label => label.children[1].id), ['kidney-rkSize', 'kidney-lkSize']);
   enterKidney('rkSize', '32.0');
   enterKidney('lkSize', '34.8');
+  assert.match(editor.value, /^- 양측 신장 크기 정상 범위$/m);
   edit(editor.value.replace('RK length= 32.0mm', 'RK length= 31.5mm'));
+  assert.match(editor.value, /^- 신장 크기$/m);
   assert.equal(get('kidney-rkSize').value, '31.5');
   assert.match(editor.value, /^  \* RK length= 31\.5mm, LK length= 34\.8mm$/m);
   assert.doesNotMatch(editor.value, /\/Ao|Ao diameter|pelvis/);
@@ -210,7 +243,9 @@ test('all six report modes preserve species drafts, isolate cardiac controls, ex
   enterKidney('lkSize', '91');
   checkRatio('rkRatio', '5.50', 'normal');
   checkRatio('lkRatio', '9.10', 'normal');
+  assert.match(editor.value, /^- 양측 신장 크기 정상 범위$/m);
   enterKidney('lkSize', '91.1');
+  assert.match(editor.value, /^- 신장 크기$/m);
   enterKidney('rkSize', '');
   checkRatio('rkRatio', '', '');
   checkRatio('lkRatio', '9.11', 'high');
@@ -268,9 +303,30 @@ test('all six report modes preserve species drafts, isolate cardiac controls, ex
   types[0].listeners.click();
   assert.equal(editor.value, catEcho);
   types[1].listeners.click();
+  get('history-dialog').showModal = function () { this.open = true; };
   get('reset').listeners.click();
   assert.equal(editor.value, EchoCore.generateAbdominalReport());
   assert.equal(get('adrenal-rtCr').value, '');
+  assert.equal(get('history').disabled, false);
+  get('history').listeners.click();
+  assert.equal(get('history-dialog').open, true);
+  const historyList = get('history-list');
+  const previousReport = get('history-report');
+  assert.equal(historyList.children.length, 4);
+  assert.match(historyList.children[0].textContent, /^Patient 1 · Cat · Abdominal ultrasound · /);
+  assert.equal(previousReport.value, catAbdominal);
+  const selectPrevious = label => {
+    historyList.selectedIndex = historyList.children.findIndex(option => option.textContent.startsWith(label));
+    assert.notEqual(historyList.selectedIndex, -1, label);
+    historyList.listeners.change();
+    return previousReport.value;
+  };
+  assert.equal(selectPrevious('Patient 1 · Dog · Abdominal ultrasound'), abdominal);
+  assert.equal(selectPrevious('Patient 1 · Dog · Echocardiography'), dogEcho);
+  assert.equal(selectPrevious('Patient 1 · Cat · Echocardiography'), catEcho);
+  await get('history-copy').listeners.click();
+  assert.equal(copied, catEcho);
+  assert.equal(editor.value, EchoCore.generateAbdominalReport());
   types[0].listeners.click();
   assert.doesNotMatch(editor.value, /Echo cat notes/);
   species[0].listeners.click();
@@ -324,9 +380,11 @@ test('all six report modes preserve species drafts, isolate cardiac controls, ex
       edit(editor.value.replace('10.2v', '10.4v'));
       assert.equal(get('dr-VHS').value, '10.4');
       edit(editor.value.replace('10.4v', '10.8v'));
+      assert.deepEqual(highlights(), [['VHS: 10.8v', 'high']]);
       assert.ok(!editor.value.includes('- 심음영 크기 정상범위'));
       assert.equal(get('dr-status-VHS').textContent, '(high)');
       edit(editor.value.replace('10.8v', 'unknown'));
+      assert.equal(layer.hidden, true);
       assert.equal(get('dr-VHS').disabled, true);
       assert.equal(get('dr-status-VHS').hidden, true);
       edit(EchoCore.generateImagingReport('dr'));
@@ -344,6 +402,11 @@ test('all six report modes preserve species drafts, isolate cardiac controls, ex
       assert.ok(!editor.value.includes('PA / proximal 1/3 4th rib width'));
       assert.equal(optional.disabled, false);
       assert.match(editor.value, /  \* VHS: v, VLAS: v/);
+      const plain = editor.value.replace('복부\n', '복부\n- 신장 크기\n  * RK/L2 length: 3, LK/L2 length: 3\n');
+      edit(plain);
+      assert.equal(editor.value, plain.replace('신장 크기', '양측 신장 크기 정상 범위'));
+      edit(editor.value.replace('LK/L2 length: 3', 'LK/L2 length: 4'));
+      assert.equal(editor.value, plain.replace('LK/L2 length: 3', 'LK/L2 length: 4'));
     }
     assert.equal(get('evaluations').children.length, 0);
     assert.equal(get('copy').disabled, false);
@@ -441,8 +504,15 @@ test('all six report modes preserve species drafts, isolate cardiac controls, ex
     assert.equal(EchoCore.readDrMeasurements(editor.value, 'dog')[field.key], '');
     assert.ok(regions.find(item => item.dataset.drRegion === field.region).checked);
   }
+  const lastDrReport = editor.value;
   get('reset').listeners.click();
   assert.deepEqual(regions.map(input => input.checked), [true, false, false, false, false, false]);
+  get('history').listeners.click();
+  assert.match(historyList.children[0].textContent, /^Patient 2 · Dog · DR · /);
+  assert.equal(previousReport.value, lastDrReport);
+  assert.equal(selectPrevious('Patient 1 · Cat · Abdominal ultrasound'), catAbdominal);
+  assert.ok(!historyList.children.some(option => option.textContent.startsWith('Patient 2 · Dog · Abdominal ultrasound')),
+    'Visiting an unchanged template does not archive an extra report');
   for (const button of types.slice(2)) {
     button.listeners.click();
     for (const speciesButton of species) {

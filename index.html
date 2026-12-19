@@ -86,19 +86,57 @@
         <h2 class="measurement-title">Measurements <span class="help"><button type="button" class="help-button" aria-label="Measurements help" aria-describedby="measurements-help">i</button><span id="measurements-help" class="help-tooltip" role="tooltip">Enter measurements below or edit them in the preview. Keep template labels and units to synchronize values. Blank fields are optional.</span></span></h2>
         </div>
         <div id="measurements"></div>
-        <details class="card evaluation-panel" data-report-type="echo" aria-labelledby="evaluation-title" open>
-          <summary><h2 id="evaluation-title">Clinical evaluation <span class="help"><button type="button" class="help-button" aria-label="Clinical evaluation help" aria-describedby="evaluation-help">i</button><span id="evaluation-help" class="help-tooltip" role="tooltip">Results update from entered measurements. Expand Criteria and interpretation for methods and source limitations. Edit findings and diagnoses directly in the report.</span></span></h2></summary>
+        <section class="card evaluation-panel" data-report-type="echo" aria-label="Clinical evaluation">
+          <div class="evaluation-toolbar">
+            <div id="evaluation-tabs" class="species-toggle" role="tablist" aria-label="Clinical evaluation"></div>
+            <span class="help"><button type="button" class="help-button" aria-label="Clinical evaluation help" aria-describedby="evaluation-help">i</button><span id="evaluation-help" class="help-tooltip" role="tooltip">Results update from entered measurements. Expand Criteria and interpretation for methods and source limitations. Edit findings and diagnoses directly in the report.</span></span>
+          </div>
           <div id="evaluations"></div>
-        </details>
+        </section>
         <div class="app-options" role="group" aria-label="App options">
           <label id="always-on-top-option" hidden><input id="always-on-top" type="checkbox">Always on top</label>
           <button id="about" type="button" class="text-button" aria-haspopup="dialog" aria-controls="about-dialog">About</button>
         </div>
       </div>
-      <aside><section class="card preview"><textarea id="report" lang="ko" aria-label="Editable echocardiography report" spellcheck="false"></textarea><div class="actions"><span class="help"><button type="button" class="help-button" aria-label="Report preview help" aria-describedby="preview-help">i</button><span id="preview-help" class="help-tooltip" role="tooltip">Use the measurement inputs or edit values directly in the report. Edit findings, diagnoses, and author in the preview. Weight changes update reference ranges in the template without replacing your notes. Choose mm (default) or cm for M-mode measurement inputs. Switching units converts M-mode inputs, report measurements, and reference ranges together; FS remains in %. LVIDDN is calculated using the equivalent value in cm.</span></span><span id="reference-badge" class="badge">No weight entered</span><button id="download" type="button" class="secondary" disabled>Save TXT</button></div><p id="feedback" role="status"></p><details data-report-type="echo"><summary>References and methodology</summary><p>Cats use fixed reference ranges from the supplied template at all weights. Dogs use the 0.5–40 kg table in Canine_Mmode_Refer.docx. Malformed or negative ranges are marked “Check source”.</p><p id="source-issues"></p><p data-species="dog">LVIDDN = LVDd / weight<sup>0.294</sup>. Calculated from the LVDd line when you leave the editor or change weight. Keep the LVDd and LVIDDN labels to use this automation.</p><p>Enter clinical findings and diagnoses manually. Entries are not sent to a server or saved in browser storage.</p></details></section></aside>
+      <aside><section class="card preview">
+        <div class="report-editor">
+          <div id="report-colors" lang="ko" aria-hidden="true" hidden></div>
+          <textarea id="report" lang="ko" aria-label="Editable echocardiography report" spellcheck="false"></textarea>
+        </div>
+        <div class="actions"><span class="help"><button type="button" class="help-button" aria-label="Report preview help" aria-describedby="preview-help">i</button><span id="preview-help" class="help-tooltip" role="tooltip">Use the measurement inputs or edit values directly in the report. Edit findings, diagnoses, and author in the preview. Weight changes update reference ranges in the template without replacing your notes. Choose mm (default) or cm for M-mode measurement inputs. Switching units converts M-mode inputs, report measurements, and reference ranges together; FS remains in %. LVIDDN is calculated using the equivalent value in cm.</span></span><span id="reference-badge" class="badge">No weight entered</span>
+          <button id="history" type="button" class="secondary" aria-haspopup="dialog" aria-controls="history-dialog" disabled>History</button>
+          <button id="download" type="button" class="secondary" disabled>Save TXT</button></div><p id="feedback" role="status"></p><details data-report-type="echo"><summary>References and methodology</summary><p>Cats use fixed reference ranges from the supplied template at all weights. Dogs use the 0.5–40 kg table in Canine_Mmode_Refer.docx. Malformed or negative ranges are marked “Check source”.</p><p id="source-issues"></p><p data-species="dog">LVIDDN = LVDd / weight<sup>0.294</sup>. Calculated from the LVDd line when you leave the editor or change weight. Keep the LVDd and LVIDDN labels to use this automation.</p><p>Enter clinical findings and diagnoses manually. Entries are not sent to a server or saved in browser storage.</p></details></section></aside>
     </div>
     </form>
   </main>
+  <dialog id="chart-dialog" aria-labelledby="chart-title">
+    <form method="dialog">
+      <h2 id="chart-title" tabindex="-1" title="Drag to move the chart"></h2>
+      <button type="button" class="secondary" id="chart-zoom" aria-controls="chart-view">Zoom in</button>
+      <button type="submit">Close</button>
+    </form>
+    <div class="chart-navigation">
+      <div id="chart-tabs" class="species-toggle" role="tablist" aria-label="Reference charts"></div>
+      <div id="chart-choices" class="species-toggle" role="group" aria-label="Reference images" hidden></div>
+    </div>
+    <div id="chart-view" tabindex="0" role="tabpanel" aria-labelledby="chart-title"></div>
+  </dialog>
+  <dialog id="history-dialog" aria-labelledby="history-title">
+    <div class="history-heading">
+      <h2 id="history-title">Report history</h2>
+      <span class="help"><button type="button" class="help-button" aria-label="Report history help" aria-describedby="history-help">i</button><span id="history-help" class="help-tooltip" role="tooltip">New patient keeps the visible report and other edited drafts in memory. Closing or reloading the app clears this history.</span></span>
+    </div>
+    <form method="dialog" autocomplete="off">
+      <label for="history-list">Previous reports in this session</label>
+      <select id="history-list" autofocus></select>
+      <textarea id="history-report" aria-label="Previous report" readonly spellcheck="false"></textarea>
+      <div class="actions">
+        <span id="history-feedback" role="status"></span>
+        <button id="history-copy" type="button">Copy report</button>
+        <button type="submit" class="secondary">Close</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="about-dialog" aria-labelledby="about-title">
     <h2 id="about-title">Radiology Report Copilot</h2>
     <p>Created by Jinhyong Goh.</p>

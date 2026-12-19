@@ -74,7 +74,7 @@
     return slotPatterns[cacheKey] = new RegExp(`(${prefix.startsWith(' ') && prefix.includes(':') && line.includes(',') ? ',' : '^'}${escape(prefix).replace('\\*', '[*>]')})(${numericSlot})(?=${end})`, 'gm');
   }
 
-  function readReportMeasurements(report, species) {
+  function readReportMeasurements(report, species, onMatch) {
     const values = {};
     for (const field of measurementFields.filter(field => !field.species || field.species === species)) {
       const pattern = measurementPattern(field.key, species);
@@ -84,6 +84,7 @@
       // Core measurement values remain in cm for calculations, regardless of report display units.
       if (matches.length === 1 && keys.includes(field.key)) raw = convertMModeValue(raw, measurementUnit(report, matches[0]), 'cm');
       values[field.key] = { raw, value: raw === null || raw === '' ? null : Number(raw) };
+      if (matches.length === 1 && raw) onMatch?.(field, matches[0], values[field.key].value);
     }
     return values;
   }
@@ -157,6 +158,9 @@
     fluoroscopy: { label: 'Fluoroscopy', filename: 'fluoroscopy', lang: 'en', title: 'Fluoroscopy', technique: ['Procedure / positioning', 'Contrast', 'Dynamic assessment / maneuvers', 'Image quality / limitations'] },
   };
 
+  const intactCatKidney = { min: 2.1, max: 3.2 };
+  const neuteredCatKidney = { min: 1.9, max: 2.6 };
+
   function drMeasurementFields(species) {
     const cat = species === 'cat';
     const upper = max => ({ max, maxInclusive: false });
@@ -172,7 +176,7 @@
       field('mediastinum', 'Vertebral body / mediastinum width', '흉부', 'ratio', `Vertebral body / mediastinum width < ${cat ? '1.0' : '2.0'}.`, upper(cat ? 1 : 2)),
       ...[['kidney', 'LK/L2'], ['rightKidney', 'RK/L2']].map(([key, ratio]) =>
         field(key, `Kidney ${ratio}`, '복부', 'ratio',
-          cat ? `Intact cat ${ratio}: 2.1-3.2\nNeutered cat ${ratio}: 1.9-2.6` : `${ratio}: 2.5-3.5`,
+          cat ? `Intact cat ${ratio}: ${intactCatKidney.min}-${intactCatKidney.max}\nNeutered cat ${ratio}: ${neuteredCatKidney.min}-${neuteredCatKidney.max}` : `${ratio}: 2.5-3.5`,
           cat ? null : { min: 2.5, max: 3.5 })),
       field('smallIntestine', cat ? 'Small intestine / L2 end plate' : 'Small intestine / L5 width', '복부', 'ratio', cat ? 'Small intestine / L2 end plate ratio < 2.0 or diameter < 12mm.' : 'Small intestine / L5 width ratio < 1.6.', upper(cat ? 2 : 1.6)),
       ...(cat ? [field('smallIntestineMm', 'Small intestine diameter', '복부', 'mm', 'Diameter < 12mm or small intestine / L2 end plate ratio < 2.0.', upper(12))] : []),
@@ -197,9 +201,18 @@
   }
 
   const drKidneyKeys = ['rightKidney', 'kidney'];
+  const kidneyRatioRange = { min: 5.5, max: 9.1, severity: 'normal' };
+  const catKidneyLengthRange = { min: 32, max: 41 };
+  const dogPelvisRange = { max: 2, maxInclusive: false };
+  const adrenalRanges = { dog: { min: 3, max: 6 }, cat: { min: 4, max: 5.3 } };
+
+  function kidneySizeTitle(values, range) {
+    const normal = values?.length === 2 && values.every(value => value >= range.min && value <= range.max);
+    return normal ? '- 양측 신장 크기 정상 범위' : '- 신장 크기';
+  }
 
   function drKidneyBlock(body, start, key) {
-    const headings = [...body.matchAll(/^- 신장 크기( 정상 범위)?\r?\n/gm)];
+    const headings = [...body.matchAll(/^- (?:양측 )?신장 크기(?: 정상 범위)?\r?\n/gm)];
     const mentions = body.match(/[RL]K\/L2/g) || [];
     if (headings.length !== 1) return null;
     const heading = headings[0];
@@ -214,22 +227,21 @@
       values[match[1] === 'R' ? 'rightKidney' : 'kidney'] = match[2];
     }
     if (mentions.length !== seen.size) return null;
-    return { raw: values[key], values, index: start + heading.index,
+    return { raw: values[key], values, index: start + heading.index, title: heading[0].trimEnd(),
       length: heading[0].length + line[0].length, newline: line[2] };
   }
 
   function drKidneyTitle(values, species) {
     // Without neuter status, require both feline reference intervals to agree.
-    const range = species === 'cat' ? { min: 2.1, max: 2.6 }
+    const range = species === 'cat' ? { min: intactCatKidney.min, max: neuteredCatKidney.max }
       : drMeasurementFields(species).find(field => field.key === 'kidney').range;
-    const normal = drKidneyKeys.every(key => values[key] >= range.min && values[key] <= range.max);
-    return normal ? '- 신장 크기 정상 범위' : '- 신장 크기';
+    return kidneySizeTitle(drKidneyKeys.map(key => values[key]), range);
   }
 
   function syncDrKidneySize(report, species) {
     const slot = drMeasurementSlot(report, 'kidney', species);
     if (!slot?.values) return report;
-    return report.slice(0, slot.index) + report.slice(slot.index).replace(/^- 신장 크기( 정상 범위)?/, drKidneyTitle(slot.values, species));
+    return report.slice(0, slot.index) + drKidneyTitle(slot.values, species) + report.slice(slot.index + slot.title.length);
   }
 
   const intestineTitles = {
@@ -489,8 +501,9 @@
     if (!candidates.length) return { index: -1, values: ['', ''] };
     if (candidates.length !== 1) return null;
     if (side === 'ratio') {
-      const ratio = /^[ \t]*[*>][ \t]*(?:RK\/Ao= \d+(?:\.\d+)?(?:, LK\/Ao= \d+(?:\.\d+)?)?|LK\/Ao= \d+(?:\.\d+)?)[ \t]*$/;
-      return ratio.test(section.lines[candidates[0]]) ? { index: candidates[0] } : null;
+      const ratio = /^[ \t]*[*>][ \t]*(?:RK\/Ao= (\d+(?:\.\d+)?)(?:, LK\/Ao= (\d+(?:\.\d+)?))?|LK\/Ao= (\d+(?:\.\d+)?))[ \t]*$/;
+      const match = ratio.exec(section.lines[candidates[0]]);
+      return match ? { index: candidates[0], values: [match[1], match[2] ?? match[3]] } : null;
     }
     if (side === 'ao') {
       const match = /^[ \t]*[*>][ \t]*Ao diameter= (\d+(?:\.\d+)?|\.\d+)?mm[ \t]*$/.exec(section.lines[candidates[0]]);
@@ -543,7 +556,7 @@
     while (insert > section.start && !section.lines[insert - 1].trim()) insert--;
     for (const index of existing) section.lines.splice(index, 1);
     if (ratios.length) section.lines.splice(insert, 0, '  * ' + ratios.join(', '));
-    return finishKidneySection(section);
+    return syncAbdominalKidneySize(section.lines.join(section.newline), 'dog', true);
   }
 
   function updateKidneyMeasurement(report, key, raw, species = 'dog', dogDimensions = {}) {
@@ -567,14 +580,23 @@
         section.lines.splice(index, 0, text);
       }
     }
-    return finishKidneySection(section);
+    return syncAbdominalKidneySize(section.lines.join(section.newline), species, true);
   }
 
-  function finishKidneySection(section) {
-    const updated = kidneySection(section.lines.join(section.newline));
-    const heading = updated.lines.findIndex((text, index) => index >= updated.start && index < updated.end && text.trim() === '- 신장 크기');
+  function syncAbdominalKidneySize(report, species, manageHeading = false) {
+    const updated = kidneySection(report);
+    if (!updated) return report;
+    const headings = updated.lines.slice(updated.start, updated.end).flatMap((text, index) =>
+      /^- (?:신장 크기|양측 신장 크기 정상 범위)$/.test(text.trim()) ? [updated.start + index] : []);
+    if (headings.length > 1) return report;
+    const heading = headings[0] ?? -1;
+    const cat = species === 'cat';
+    const line = kidneyLine(updated, cat ? 'size' : 'ratio');
+    const title = kidneySizeTitle(line?.values, cat ? catKidneyLengthRange : kidneyRatioRange);
+    if (heading >= 0) updated.lines[heading] = updated.lines[heading].replace(updated.lines[heading].trim(), title);
+    if (!manageHeading) return updated.lines.join(updated.newline);
     const firstMeasurement = updated.lines.findIndex((text, index) => index >= updated.start && index < updated.end && /^[ \t]*[*>][ \t]*(?:Ao diameter|[RL]K(?:\s+length|\/Ao|\s+pelvis))/.test(text));
-    if (firstMeasurement >= 0 && heading < 0) updated.lines.splice(firstMeasurement, 0, '- 신장 크기');
+    if (firstMeasurement >= 0 && heading < 0) updated.lines.splice(firstMeasurement, 0, title);
     else if (firstMeasurement < 0 && heading >= 0 && !/^[ \t]*[*>]/.test(updated.lines[heading + 1] || '')) updated.lines.splice(heading, 1);
     return updated.lines.join(updated.newline);
   }
@@ -838,7 +860,74 @@ Range colors use the requested RR <1.2 m/s. The original supplied notes above ar
     };
   }
 
+  function abdominalHighlights(report, species, add) {
+    const cat = species === 'cat';
+    const kidneys = kidneySection(report);
+    const adrenals = adrenalSection(report);
+    const offsets = [0];
+    for (const newline of report.matchAll(/\n/g)) offsets.push(newline.index + 1);
+
+    // Only split lines already validated by the input parsers. A side may be absent.
+    function markLine(line, range, pattern) {
+      if (!line || line.index < 0) return;
+      const offset = offsets[line.index];
+      const text = report.slice(offset, offsets[line.index + 1]);
+      for (const part of text.matchAll(pattern)) {
+        const start = offset + part.index;
+        const value = line.values[['RK', 'Cr'].includes(part[1]) ? 0 : 1];
+        add(start, start + part[0].trimEnd().length, Number(value), { bands: [{ severity: 'normal', ...range }] });
+      }
+    }
+    markLine(kidneyLine(kidneys, cat ? 'size' : 'ratio'), cat ? catKidneyLengthRange : kidneyRatioRange, /([RL]K)[^,\r\n]*/g);
+    if (!cat) markLine(kidneyLine(kidneys, 'pelvis'), dogPelvisRange, /([RL]K)[^,\r\n]*/g);
+    for (const side of ['Rt', 'Lt']) {
+      markLine(adrenalLine(adrenals, side), adrenalRanges[species], /(Cr|Cd)[^,\r\n]*/g);
+    }
+  }
+
+  // Use the same unambiguous slots and reference rules as the measurement inputs.
+  // Offsets refer to the displayed text, even when calculations use another unit.
+  function reportRangeHighlights(report, type, species, row) {
+    const highlights = [];
+    function add(start, end, value, reference) {
+      const status = measurementRangeStatus(value, reference);
+      if (status === 'high' || status === 'low') highlights.push({ start, end, status });
+    }
+    if (type === 'echo') {
+      readReportMeasurements(report, species, ({ key, unit }, match, value) => {
+        const reference = mModeReference(key, species, row) ?? measurementReferences[species][key];
+        if (!reference) return;
+        const start = match.index + match[1].match(/^[ \t]*[-*>,]?[ \t]*/)[0].length;
+        let end = match.index + match[0].length;
+        const suffix = report.slice(end).match(/^[ \t]*(mm|cm|m\/s|%|ms)/);
+        if (suffix && (keys.includes(key) || suffix[1] === unit)) end += suffix[0].length;
+        add(start, end, value, reference);
+      });
+    } else if (type === 'dr') {
+      for (const field of drMeasurementFields(species)) {
+        // Without neuter status, flag only values below both intervals or above both.
+        const range = species === 'cat' && drKidneyKeys.includes(field.key)
+          ? { min: neuteredCatKidney.min, max: intactCatKidney.max } : field.range;
+        if (!range) continue;
+        const slot = drMeasurementSlot(report, field.key, species);
+        if (!slot?.raw) continue;
+        // Heart slots point at the number. Other slots cover a line or a grouped block.
+        const label = slot.values && drKidneyKeys.includes(field.key)
+          ? (field.key === 'kidney' ? 'LK/L2' : 'RK/L2') : field.label;
+        const start = field.unit === 'v' ? report.lastIndexOf(label, slot.index) : report.indexOf(label, slot.index);
+        const text = report.slice(start).match(/^[^,\r\n]+/)[0].trimEnd();
+        add(start, start + text.length, Number(slot.raw), { bands: [{ severity: 'normal', ...range }] });
+      }
+    } else if (type === 'abdominal') {
+      abdominalHighlights(report, species, add);
+    }
+    return highlights.sort((a, b) => a.start - b.start);
+  }
+
   const api = {
+    reportRangeHighlights,
+    dogPelvisRange,
+    adrenalRanges,
     drMeasurementFields,
     generateDrSection,
     drMeasurementKeys,
@@ -850,8 +939,11 @@ Range colors use the requested RR <1.2 m/s. The original supplied notes above ar
     kidneyFields,
     readKidneyMeasurements,
     updateKidneyMeasurement,
+    syncAbdominalKidneySize,
     syncKidneyRatios,
     kidneyRatio,
+    kidneyRatioRange,
+    catKidneyLengthRange,
     adrenalFields,
     readAdrenalMeasurements,
     updateAdrenalMeasurement,

@@ -59,6 +59,90 @@ try {
     Write-Output 'PASS: Toolbar removed; page commands toggle TopMost, restore state, and reject other origins.'
 } finally { $window.Dispose() }
 
+$chartType = $assembly.GetType('RadiologyReportCopilot.ChartWindow')
+$editor = New-Object Windows.Forms.Form
+$editor.Bounds = New-Object Drawing.Rectangle(100, 100, 1000, 700)
+$chart = $chartType.GetConstructor($flags, $null, @([Windows.Forms.Form]), $null).Invoke(@([Windows.Forms.Form]$editor))
+try {
+    $setChart = $chartType.GetMethod('SetChart', $flags)
+    $picture = $chartType.GetField('picture', $flags).GetValue($chart)
+    $zoom = $chartType.GetField('zoom', $flags).GetValue($chart)
+    $thickness = $chartType.GetField('thickness', $flags).GetValue($chart)
+    $processKey = $chartType.GetMethod('ProcessCmdKey', $flags)
+    $message = [Activator]::CreateInstance([Windows.Forms.Message])
+    $chart.Bounds = New-Object Drawing.Rectangle(40, 80, 580, 460)
+    $bounds = $chart.Bounds
+    $charts = @{
+        'dog:mmvd' = 'mmvd-staging.png'
+        'dog:ph' = 'ph-assessment.png'
+        'dog:diastolic' = 'diastolic-dog.png'
+        'cat:diastolic' = 'diastolic-cat.png'
+        'cat:hcm' = 'hcm-stages.png'
+    }
+    foreach ($key in $charts.Keys) {
+        if (-not $setChart.Invoke($chart, @($key))) { throw "Cannot load $key." }
+        $original = [Drawing.Image]::FromFile((Join-Path $appRoot ('assets/' + $charts[$key])))
+        try {
+            if ($picture.Image.Size -ne $original.Size) { throw "Unexpected picture for $key." }
+        } finally { $original.Dispose() }
+        if ($chart.Bounds -ne $bounds -or $chart.Modal -or $chart.TopMost) { throw 'Charts must preserve position and size without a system-wide overlay.' }
+        if ($thickness.Available -ne ($key -eq 'cat:hcm')) { throw "Incorrect HCM controls for $key." }
+        $zoom.PerformClick()
+        if (-not $zoom.Checked -or $picture.Width -lt $picture.Image.Width) { throw "Zoom failed for $key." }
+        $zoom.PerformClick()
+        if ($zoom.Checked -or $picture.Dock -ne 'Fill') { throw "Fit failed for $key." }
+        if ($key -eq 'cat:hcm') {
+            $thickness.PerformClick()
+            if (-not $thickness.Checked -or $picture.Image.Width -ne 981) { throw 'HCM image switch failed.' }
+        }
+    }
+    $tabs = @{}
+    foreach ($id in 'mmvd', 'ph', 'hcm', 'diastolic') {
+        $tabs[$id] = $chartType.GetField($id, $flags).GetValue($chart)
+    }
+    foreach ($case in @(
+        @('dog:mmvd', 'Right', 'ph'),
+        @('dog:ph', 'Down', 'diastolic'),
+        @('dog:diastolic', 'Right', 'mmvd'),
+        @('dog:mmvd', 'Left', 'diastolic'),
+        @('dog:diastolic', 'Up', 'ph'),
+        @('cat:hcm:thickness', 'Left', 'diastolic'),
+        @('cat:diastolic', 'Down', 'hcm')
+    )) {
+        $start, $key, $expected = $case
+        if (-not $setChart.Invoke($chart, @($start))) { throw "Cannot load $start." }
+        $arguments = [object[]]@($message, [Windows.Forms.Keys]$key)
+        $handled = $processKey.Invoke($chart, $arguments)
+        if (-not $handled -or -not $tabs[$expected].Checked -or $chart.Bounds -ne $bounds) {
+            throw "Pressing $key from $start must select $expected without moving or resizing the window."
+        }
+    }
+    foreach ($species in 'dog', 'cat') {
+        $sequence = if ($species -eq 'dog') { 'mmvd', 'ph', 'diastolic', 'ph', 'mmvd' } else { 'hcm', 'diastolic', 'hcm' }
+        [void]$setChart.Invoke($chart, @($species + ':' + $sequence[0]))
+        foreach ($id in $sequence) {
+            $zoom.PerformClick()
+            $tabs[$id].PerformClick()
+            foreach ($name in $tabs.Keys) {
+                if ($tabs[$name].Available -ne ($name -in $sequence) -or $tabs[$name].Checked -ne ($name -eq $id)) {
+                    throw "Incorrect chart tabs for $species $id."
+                }
+            }
+            $original = [Drawing.Image]::FromFile((Join-Path $appRoot ('assets/' + $charts[$species + ':' + $id])))
+            try {
+                if ($picture.Image.Size -ne $original.Size -or $chart.Bounds -ne $bounds) { throw "Chart switch failed for $species $id." }
+            } finally { $original.Dispose() }
+            if ($thickness.Available -ne ($id -eq 'hcm')) { throw 'HCM controls do not match the current tab.' }
+        }
+    }
+    if ($setChart.Invoke($chart, @('unknown'))) { throw 'Only known chart IDs should be accepted.' }
+    Write-Output 'PASS: Chart tabs switch both ways within each species without moving or resizing the window.'
+    Write-Output 'PASS: All six desktop pictures load, zoom, fit, and keep the same window bounds.'
+} finally {
+    $chart.Dispose()
+    $editor.Dispose()
+}
+
 $settingsPath = Join-Path $appRoot ('tmp/window-size-' + [Guid]::NewGuid().ToString('N'))
 [void][IO.Directory]::CreateDirectory((Split-Path $settingsPath -Parent))
 $windowType = $assembly.GetType('RadiologyReportCopilot.ReportWindow')

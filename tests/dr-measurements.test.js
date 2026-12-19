@@ -94,13 +94,16 @@ test('DR kidney size requires both ratios in range and follows report edits', ()
   const original = '복부\n- Clinical note\n';
   const legacy = original.replace('복부\n', '복부\n- Kidney RK/L2: 3\n- Kidney LK/L2: 3\n');
   const both = updateDrMeasurement(legacy, 'kidney', '3', 'dog');
-  assert.equal(both, '복부\n- 신장 크기 정상 범위\n  * RK/L2 length: 3, LK/L2 length: 3\n- Clinical note\n');
+  assert.equal(both, '복부\n- 양측 신장 크기 정상 범위\n  * RK/L2 length: 3, LK/L2 length: 3\n- Clinical note\n');
+  assert.equal(syncDrKidneySize(both.replace('양측 ', ''), 'dog'), both);
+  assert.equal(updateDrMeasurement(both, 'kidney', '', 'dog'), '복부\n- 신장 크기\n  * RK/L2 length: 3\n- Clinical note\n');
   for (const [species, right, left, normal] of [
     ['dog', '2.5', '3.5', true], ['dog', '', '3', false], ['dog', '3', '3.51', false],
     ['cat', '2.1', '2.6', true], ['cat', '3', '3', false],
   ]) {
     const edited = both.replace('3,', right + ',').replace('3\n', left + '\n');
-    assert.equal(syncDrKidneySize(edited.replace(' 정상 범위', ''), species).includes('정상 범위'), normal);
-    assert.equal(syncDrKidneySize(edited, species).includes('정상 범위'), normal);
+    const plain = edited.replace('양측 신장 크기 정상 범위', '신장 크기');
+    assert.equal(syncDrKidneySize(plain, species), normal ? edited : plain);
+    assert.equal(syncDrKidneySize(edited, species), normal ? edited : plain);
   }
 });

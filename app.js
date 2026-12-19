@@ -21,8 +21,14 @@ const {
   kidneyFields,
   readKidneyMeasurements,
   updateKidneyMeasurement,
+  syncAbdominalKidneySize,
   syncKidneyRatios,
   kidneyRatio,
+  kidneyRatioRange,
+  catKidneyLengthRange,
+  dogPelvisRange,
+  adrenalRanges,
+  reportRangeHighlights,
   adrenalFields,
   readAdrenalMeasurements,
   updateAdrenalMeasurement,
@@ -56,13 +62,14 @@ let currentSpecies = 'dog';
 let currentReportType = 'echo';
 const echoPreviewHelp = $('preview-help').textContent;
 const drafts = {};
+const reportHistory = [];
+let patientNumber = 1;
 const drRegions = ['흉부', '복부', '전지', '후지', '두부', '기타'];
 const hiddenDrSections = {};
 const abdominalRegions = ['간담도계', '소화기', '비뇨기', '비장, 내분비, 림프절', '생식기', '기타'];
 const standardAbdominalRegions = abdominalRegions.filter(region => region !== '기타');
 const hiddenAbdominalSections = {};
 let dogKidneyDimensions = {};
-const kidneyRatioRange = { min: 5.5, max: 9.1, severity: 'normal' };
 const kidneyOutputs = [
   { key: 'rkRatio', label: 'RK/Ao', source: 'rkSize' },
   { key: 'lkRatio', label: 'LK/Ao', source: 'lkSize' },
@@ -317,9 +324,9 @@ function buildMeasurementInputs() {
       const heading = document.createElement('h2');
       heading.textContent = 'Kidney measurements';
       const cat = currentSpecies === 'cat';
-      const sizeRange = cat ? 'Cat kidney length: 3.2-4.1cm(-4.4cm)<4.5cm(vf)\n32-41mm (-44mm) <45mm (vf)'
+      const sizeRange = cat ? `Cat kidney length: 3.2-4.1cm(-4.4cm)<4.5cm(vf)\n${catKidneyLengthRange.min}-${catKidneyLengthRange.max}mm (-44mm) <45mm (vf)`
         : `Dog KD/Ao (RK/Ao, LK/Ao): ${kidneyRatioRange.min}-${kidneyRatioRange.max}`;
-      const pelvisRange = cat ? 'Cat renal pelvis: <1-3mm' : 'Dog renal pelvis: <2mm(개만?)';
+      const pelvisRange = cat ? 'Cat renal pelvis: <1-3mm' : `Dog renal pelvis: <${dogPelvisRange.max}mm(개만?)`;
       const guidance = cat
         ? 'Enter kidney lengths in mm. The urinary section shows RK and LK length.'
         : 'Enter kidney lengths and Ao diameter in mm to calculate RK/Ao and LK/Ao. Pelvis measurements appear separately in mm.';
@@ -387,7 +394,8 @@ function buildMeasurementInputs() {
       section.className = 'card';
       const heading = document.createElement('h2');
       heading.textContent = 'Adrenal gland measurements';
-      const referenceText = `${currentSpecies === 'cat' ? 'Cat: 4-5.3mm (VF)' : 'Dog: 3-6mm'}\n\n` +
+      const { min, max } = adrenalRanges[currentSpecies];
+      const referenceText = `${currentSpecies === 'cat' ? 'Cat' : 'Dog'}: ${min}-${max}mm${currentSpecies === 'cat' ? ' (VF)' : ''}\n\n` +
         '- normal range\n' +
         ': 부신사이즈RR은 종별로 차이가 없이 동일하다고 알려져 있음(nyland 피셜).\n' +
         '그러나 최근엔 아래와 같이 구분하는듯(체중과 관련)\n\n' +
@@ -625,18 +633,231 @@ function syncMeasurementInputs() {
   syncEvaluations();
 }
 
+const evaluationLabels = { mmvd: 'MMVD', ph: 'PH', hcm: 'HCM', sec: 'SEC', diastolic: 'Diastolic dysfunction' };
+const selectedEvaluation = {};
+
+function selectEvaluation(id) {
+  selectedEvaluation[currentSpecies] = id;
+  for (const tab of $('evaluation-tabs').children) {
+    const active = tab.dataset.evaluation === id;
+    tab.setAttribute('aria-selected', String(active));
+    tab.tabIndex = active ? 0 : -1;
+    $(`evaluation-${tab.dataset.evaluation}`).hidden = !active;
+  }
+}
+
+function wireTab(tabs, tab, select) {
+  tab.setAttribute('role', 'tab');
+  tab.addEventListener('click', () => select(tab.dataset.evaluation));
+  tabs.append(tab);
+}
+
+function navigateTabs(event, tabs, select, vertical = false) {
+  if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  const items = Array.from(tabs.children);
+  const index = items.findIndex(tab => tab.tabIndex === 0);
+  if (index < 0) return;
+  const previous = event.key === 'ArrowLeft' || (vertical && event.key === 'ArrowUp');
+  const next = event.key === 'ArrowRight' || (vertical && event.key === 'ArrowDown');
+  let target;
+  if (previous) target = items[(index + items.length - 1) % items.length];
+  else if (next) target = items[(index + 1) % items.length];
+  else if (event.target === items[index] && event.key === 'Home') target = items[0];
+  else if (event.target === items[index] && event.key === 'End') target = items[items.length - 1];
+  else return;
+  event.preventDefault();
+  select(target.dataset.evaluation);
+  target.focus();
+}
+
+$('evaluation-tabs').addEventListener('keydown', event => navigateTabs(event, $('evaluation-tabs'), selectEvaluation));
+
+function buildEvaluationTabs(evaluations) {
+  const tabs = $('evaluation-tabs');
+  tabs.replaceChildren();
+  tabs.dataset.forSpecies = currentSpecies;
+  evaluations.forEach(({ id, title }) => {
+    const tab = document.createElement('button');
+    tab.type = 'button';
+    tab.id = `evaluation-tab-${id}`;
+    tab.dataset.evaluation = id;
+    tab.textContent = evaluationLabels[id] ?? title;
+    tab.title = title;
+    tab.setAttribute('aria-controls', `evaluation-${id}`);
+    wireTab(tabs, tab, selectEvaluation);
+  });
+}
+
+const evaluationCharts = {
+  'dog:mmvd': {
+    button: 'View staging chart', title: 'MMVD staging chart',
+    images: [{ file: 'mmvd-staging.png', alt: 'Canine MMVD stages A, B1, B2, C and D with definitions, clinical signs, diagnostics, dietary sodium and medications.' }],
+  },
+  'dog:ph': {
+    button: 'View assessment chart', title: 'PH assessment in dogs',
+    images: [{ file: 'ph-assessment.png', alt: 'Echocardiographic assessment of PH in dogs, including probability and anatomic sites of signs.' }],
+  },
+  'cat:hcm': {
+    button: 'View staging charts', title: 'HCM staging in cats',
+    images: [
+      { label: 'Stages', file: 'hcm-stages.png', alt: 'Feline HCM stages A, B1, B2, C and D.' },
+      { label: 'Wall thickness', file: 'hcm-wall-thickness.png', alt: 'HCM staging criteria with annotated ultrasound images of left ventricular wall thickness.' },
+    ],
+  },
+  'dog:diastolic': {
+    button: 'View criteria table', title: 'Diastolic dysfunction in dogs',
+    images: [{ file: 'diastolic-dog.png', alt: 'Table 8-4. Criteria for classifying types of diastolic dysfunction in dogs.' }],
+  },
+  'cat:diastolic': {
+    button: 'View criteria table', title: 'Diastolic dysfunction in cats',
+    images: [{ file: 'diastolic-cat.png', alt: 'Table 8-3. Criteria for classifying types of diastolic dysfunction in cats.' }],
+  },
+};
+
+function setChartZoom(zoomed) {
+  const chart = $('chart-view');
+  chart.dataset.zoomed = String(zoomed);
+  chart.scrollTop = chart.scrollLeft = 0;
+  $('chart-zoom').textContent = zoomed ? 'Fit to window' : 'Zoom in';
+}
+
+$('chart-zoom').addEventListener('click', () => setChartZoom($('chart-view').dataset.zoomed !== 'true'));
+
+// Only hosts that advertise support can open a separate desktop window.
+const chartHost = globalThis.chrome?.webview;
+let nativeCharts = false;
+chartHost?.addEventListener('message', ({ data }) => {
+  if (data === 'charts:ready') nativeCharts = true;
+  if (typeof data !== 'string' || !data.startsWith('chart-unavailable:')) return;
+  const key = data.slice('chart-unavailable:'.length);
+  if (Object.hasOwn(evaluationCharts, key)) openChart(key);
+});
+
+const chartDialog = $('chart-dialog');
+const chartTitle = $('chart-title');
+let chartDrag;
+
+function positionChart(left, top) {
+  chartDialog.style.left = Math.max(0, Math.min(left, innerWidth - chartDialog.offsetWidth)) + 'px';
+  chartDialog.style.top = Math.max(0, Math.min(top, innerHeight - chartDialog.offsetHeight)) + 'px';
+}
+
+chartTitle.addEventListener('pointerdown', event => {
+  if (!event.isPrimary || event.button !== 0) return;
+  const rect = chartDialog.getBoundingClientRect();
+  chartDrag = { x: event.clientX - rect.left, y: event.clientY - rect.top, id: event.pointerId };
+  chartTitle.setPointerCapture(event.pointerId);
+});
+chartTitle.addEventListener('pointermove', event => {
+  if (chartDrag?.id === event.pointerId) positionChart(event.clientX - chartDrag.x, event.clientY - chartDrag.y);
+});
+chartTitle.addEventListener('lostpointercapture', () => { chartDrag = null; });
+chartDialog.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && !event.isComposing) chartDialog.close();
+  else navigateTabs(event, $('chart-tabs'), selectChart, true);
+});
+function keepChartInView() {
+  if (!chartDialog.open) return;
+  const rect = chartDialog.getBoundingClientRect();
+  positionChart(rect.left, rect.top);
+}
+globalThis.addEventListener?.('resize', keepChartInView);
+
+function openChart(key) {
+  const tabs = $('chart-tabs');
+  const [species, selectedId] = key.split(':');
+  tabs.replaceChildren();
+  for (const chartKey of Object.keys(evaluationCharts)) {
+    const [animal, id] = chartKey.split(':');
+    if (animal !== species) continue;
+    const tab = document.createElement('button');
+    tab.type = 'button';
+    tab.id = 'chart-tab-' + id;
+    tab.dataset.evaluation = chartKey;
+    tab.textContent = evaluationLabels[id];
+    tab.setAttribute('aria-controls', 'chart-view');
+    wireTab(tabs, tab, selectChart);
+  }
+  selectChart(key);
+  if (!chartDialog.open) {
+    chartDialog.show();
+    keepChartInView();
+  }
+  $('chart-tab-' + selectedId).focus();
+}
+
+function selectChart(key) {
+  const { title, images } = evaluationCharts[key];
+  for (const tab of $('chart-tabs').children) {
+    const active = tab.dataset.evaluation === key;
+    tab.setAttribute('aria-selected', String(active));
+    tab.tabIndex = active ? 0 : -1;
+    if (active) $('chart-view').setAttribute('aria-labelledby', tab.id);
+  }
+  chartTitle.textContent = title;
+  const choices = $('chart-choices');
+  choices.replaceChildren();
+  choices.hidden = images.length === 1;
+
+  function showImage(index) {
+    const image = document.createElement('img');
+    image.alt = images[index].alt;
+    image.src = 'assets/' + images[index].file;
+    $('chart-view').replaceChildren(image);
+    setChartZoom(false);
+    for (const button of choices.children) {
+      button.setAttribute('aria-pressed', String(button === choices.children[index]));
+    }
+  }
+
+  if (!choices.hidden) {
+    images.forEach(({ label }, index) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = label;
+      button.setAttribute('aria-controls', 'chart-view');
+      button.addEventListener('click', () => showImage(index));
+      choices.append(button);
+    });
+  }
+  showImage(0);
+}
+
 function syncEvaluations() {
   const container = $('evaluations');
   const expanded = new Set([...container.querySelectorAll('details[open]')].map(item => item.dataset.evaluation));
   const values = Object.fromEntries(Object.entries(measurements).map(([key, measurement]) => [key, measurement.value]));
   const evaluations = EchoEvaluations.evaluateMeasurements({ species: currentSpecies, values, weight: $('weight').valueAsNumber });
+  if ($('evaluation-tabs').dataset.forSpecies !== currentSpecies) buildEvaluationTabs(evaluations);
   container.replaceChildren();
   for (const evaluation of evaluations) {
     const section = document.createElement('section');
+    section.id = `evaluation-${evaluation.id}`;
+    section.setAttribute('role', 'tabpanel');
+    section.setAttribute('aria-labelledby', `evaluation-tab-${evaluation.id}`);
+    section.tabIndex = 0;
     section.className = 'evaluation-result';
+    const header = document.createElement('div');
+    header.className = 'evaluation-heading';
     const title = document.createElement('h3');
     title.textContent = evaluation.title;
-    section.append(title);
+    header.append(title);
+    const chartKey = `${currentSpecies}:${evaluation.id}`;
+    const chart = evaluationCharts[chartKey];
+    if (chart) {
+      const chartButton = document.createElement('button');
+      chartButton.type = 'button';
+      chartButton.className = 'secondary';
+      chartButton.textContent = chart.button;
+      chartButton.setAttribute('aria-haspopup', 'dialog');
+      chartButton.setAttribute('aria-controls', 'chart-dialog');
+      chartButton.addEventListener('click', () => {
+        if (nativeCharts) chartHost.postMessage('chart:' + chartKey);
+        else openChart(chartKey);
+      });
+      header.append(chartButton);
+    }
+    section.append(header);
     const details = document.createElement('details');
     details.dataset.evaluation = evaluation.id;
     details.open = expanded.has(evaluation.id);
@@ -685,6 +906,7 @@ function syncEvaluations() {
     section.append(details);
     container.append(section);
   }
+  selectEvaluation(selectedEvaluation[currentSpecies] ?? evaluations[0].id);
 }
 
 function syncKidneyOutputs() {
@@ -715,6 +937,43 @@ function syncMeasurementClassification(key, value) {
   status.hidden = !description;
 }
 
+// The native textarea owns editing, selection and export. Its visual layer contains
+// only text nodes and colored spans, including when a pasted note contains HTML.
+function syncReportScroll() {
+  const colors = $('report-colors');
+  if (colors.hidden) return;
+  colors.scrollTop = $('report').scrollTop;
+  colors.scrollLeft = $('report').scrollLeft;
+}
+
+function syncReportColors() {
+  const colors = $('report-colors');
+  const text = $('report').value;
+  const row = currentReportType === 'echo' && currentSpecies === 'dog'
+    ? selectReference($('weight').valueAsNumber, REFERENCE_DATA) : null;
+  const highlights = reportRangeHighlights(text, currentReportType, currentSpecies, row);
+  colors.replaceChildren();
+  colors.hidden = !highlights.length;
+  if (colors.hidden) return;
+  let cursor = 0;
+  for (const { start, end, status } of highlights) {
+    const span = document.createElement('span');
+    span.dataset.rangeStatus = status;
+    span.textContent = text.slice(start, end);
+    colors.append(text.slice(cursor, start), span);
+    cursor = end;
+  }
+  colors.append(text.slice(cursor));
+  syncReportScroll();
+}
+
+$('report').addEventListener('scroll', syncReportScroll);
+$('report').addEventListener('compositionstart', () => $('report').classList.add('composing'));
+$('report').addEventListener('compositionend', () => {
+  $('report').classList.remove('composing');
+  syncReportColors();
+});
+
 function updateExport() {
   if (currentReportType === 'abdominal') {
     const editor = $('report');
@@ -729,6 +988,7 @@ function updateExport() {
       }
     }
   }
+  syncReportColors();
   const ready = $('form').checkValidity() && $('report').value.trim() !== '';
   $('copy').disabled = !ready;
   $('download').disabled = !ready;
@@ -759,11 +1019,16 @@ function update() {
     : 'Edit the study region, clinical history, comparison, technique, findings, impressions, recommendations, and author directly in Report preview. Fill in the blank sections for the patient.';
   $('report').setAttribute('aria-label', `Editable ${modality.label} report`);
   $('report').setAttribute('lang', modality.lang);
+  $('report-colors').setAttribute('lang', modality.lang);
   $('preview-help').textContent = abdominal
     ? 'Enter kidney and adrenal measurements in the left panel. Edit findings, diagnoses, and author in the report. Copy report or Save TXT exports the current draft.'
     : currentReportType === 'dr' ? `${$('imaging-instructions').textContent} Copy report or Save TXT exports the current draft.`
     : echo ? echoPreviewHelp
       : `Edit the ${modality.label} template directly. Enter the study region, history, technique, findings, impressions, recommendations, and author. Copy report or Save TXT exports the current draft.`;
+  if (echo || abdominal || currentReportType === 'dr') {
+    $('preview-help').textContent += ' Red means above range and blue means below range. Copy and TXT keep plain text.';
+    if (abdominal) $('preview-help').textContent += ' Colors use the primary species ranges in the measurement tooltips.';
+  }
   const cat = currentSpecies === 'cat';
   const weight = $('weight').valueAsNumber;
   const row = cat ? catReference : selectReference(weight, REFERENCE_DATA);
@@ -938,21 +1203,27 @@ $('form').addEventListener('input', event => {
 
 $('form').addEventListener('submit', event => event.preventDefault());
 
+function syncReportTitle(syncTitle, key) {
+  const editor = $('report');
+  const before = editor.value;
+  const after = syncTitle(before, currentSpecies, key);
+  if (after === before) return;
+  let start = 0;
+  while (before[start] === after[start]) start++;
+  let end = before.length;
+  const change = after.length - before.length;
+  while (end > start && end + change > start && before[end - 1] === after[end + change - 1]) end--;
+  editor.setRangeText(after.slice(start, end + change), start, end, 'preserve');
+}
+
 $('report').addEventListener('input', () => {
   if (currentReportType === 'dr') {
-    const editor = $('report');
-    for (const syncTitle of [syncDrHeartSize, syncDrKidneySize,
-      (report, species) => syncDrIntestineSize(report, species, 'smallIntestine'),
-      (report, species) => syncDrIntestineSize(report, species, 'largeIntestine')]) {
-      const before = editor.value;
-      const after = syncTitle(before, currentSpecies);
-      if (after === before) continue;
-      let offset = 0;
-      while (before[offset] === after[offset]) offset++;
-      const change = after.length - before.length;
-      editor.setRangeText(after.slice(offset, offset + Math.max(change, 0)),
-        offset, offset + Math.max(-change, 0), 'preserve');
-    }
+    syncReportTitle(syncDrHeartSize);
+    syncReportTitle(syncDrKidneySize);
+    syncReportTitle(syncDrIntestineSize, 'smallIntestine');
+    syncReportTitle(syncDrIntestineSize, 'largeIntestine');
+  } else if (currentReportType === 'abdominal') {
+    syncReportTitle(syncAbdominalKidneySize);
   }
   syncDrRegions();
   syncAbdominalRegions();
@@ -1013,20 +1284,37 @@ $('report').addEventListener('blur', () => {
     report.scrollTop = scrollTop;
   }
   syncMeasurementInputs();
+  syncReportColors();
 });
 function draftKey() {
   return `${currentReportType}:${currentSpecies}`;
 }
 
+function loadDraft() {
+  const draft = drafts[draftKey()];
+  $('report').value = draft?.report ?? newReport();
+  update();
+  // Compare against the template after the editor has applied units and references.
+  if (!draft) {
+    drafts[draftKey()] = { type: currentReportType, species: currentSpecies, initial: $('report').value };
+  }
+}
+
+function saveDraft() {
+  const draft = drafts[draftKey()];
+  draft.report = $('report').value;
+  draft.weight = currentReportType === 'echo' ? $('weight').value : '';
+  return draft;
+}
+
 function switchReport(type, species) {
-  drafts[draftKey()] = { report: $('report').value };
+  saveDraft();
   currentReportType = type;
   currentSpecies = species;
   $('finding-feedback').textContent = '';
   $('species').value = currentSpecies;
-  $('report').value = drafts[draftKey()]?.report ?? newReport();
   buildMeasurementInputs();
-  update();
+  loadDraft();
 }
 
 document.querySelectorAll('[data-report-choice]').forEach(button => {
@@ -1043,28 +1331,71 @@ document.querySelectorAll('[data-species-choice]').forEach(button => {
   });
 });
 
+function archivePatient() {
+  const active = saveDraft();
+  const edited = Object.values(drafts).filter(draft => draft !== active && draft.report !== draft.initial);
+  const time = new Date().toLocaleString();
+  const entries = [active, ...edited].filter(draft => draft.report.trim()).map(({ type, species, report, weight }) => {
+    const animal = species === 'cat' ? 'Cat' : 'Dog';
+    const label = `Patient ${patientNumber} · ${animal}${weight ? ` ${weight} kg` : ''} · ${reportTypes[type].label} · ${time}`;
+    return { label, report, lang: reportTypes[type].lang };
+  });
+  if (!entries.length) return;
+  reportHistory.unshift(...entries);
+  patientNumber++;
+  $('history').disabled = false;
+  $('history').textContent = `History (${reportHistory.length})`;
+}
+
+function showHistoryReport() {
+  const entry = reportHistory[$('history-list').selectedIndex];
+  const preview = $('history-report');
+  preview.value = entry.report;
+  preview.setAttribute('lang', entry.lang);
+  preview.scrollTop = 0;
+  $('history-feedback').textContent = '';
+}
+
+$('history').addEventListener('click', () => {
+  const list = $('history-list');
+  list.replaceChildren();
+  for (const entry of reportHistory) {
+    const option = document.createElement('option');
+    option.textContent = entry.label;
+    list.append(option);
+  }
+  list.selectedIndex = 0;
+  showHistoryReport();
+  $('history-dialog').showModal();
+});
+$('history-list').addEventListener('change', showHistoryReport);
+
 $('reset').addEventListener('click', () => {
+  archivePatient();
   $('finding-feedback').textContent = '';
   $('weight').value = '';
   for (const key of Object.keys(drafts)) delete drafts[key];
   for (const key of Object.keys(hiddenDrSections)) delete hiddenDrSections[key];
   for (const key of Object.keys(hiddenAbdominalSections)) delete hiddenAbdominalSections[key];
   dogKidneyDimensions = {};
-  $('report').value = newReport();
-  update();
+  for (const species of Object.keys(selectedEvaluation)) delete selectedEvaluation[species];
+  loadDraft();
   (currentReportType === 'echo' ? $('weight') : $('report')).focus();
 });
 
-$('copy').addEventListener('click', async () => {
+async function copyReport(editor, feedback) {
   try {
-    await navigator.clipboard.writeText($('report').value);
-    $('feedback').textContent = 'Report copied.';
+    await navigator.clipboard.writeText(editor.value);
+    feedback.textContent = 'Report copied.';
   } catch {
-    $('report').focus();
-    $('report').select();
-    $('feedback').textContent = 'Report selected. Press Ctrl+C (Mac: ⌘C) to copy.';
+    editor.focus();
+    editor.select();
+    feedback.textContent = 'Report selected. Press Ctrl+C (Mac: ⌘C) to copy.';
   }
-});
+}
+
+$('copy').addEventListener('click', () => copyReport($('report'), $('feedback')));
+$('history-copy').addEventListener('click', () => copyReport($('history-report'), $('history-feedback')));
 
 $('copy-separator').addEventListener('click', async () => {
   try {
@@ -1089,6 +1420,5 @@ $('download').addEventListener('click', () => {
   $('feedback').textContent = 'TXT download requested. If it does not start, use Copy report.';
 });
 
-$('report').value = newReport();
 buildMeasurementInputs();
-update();
+loadDraft();
