@@ -156,12 +156,45 @@ for (const [id, checked] of [['abdominal-check-all', true], ['abdominal-uncheck-
 }
 
 function drHeadings() {
-  return [...$('report').value.matchAll(/^(흉부|복부|전지|후지|두부|기타|DX and DDX\)|-{61})\r?$/gm)];
+  return [...$('report').value.matchAll(/^(흉부|복부|전지|후지|두부|기타|DX and DDX\)|by [^\r\n]+|-{10,})\r?$/gm)];
+}
+
+const liverFinding = '- 늑골궁을 벗어난 둔성 간 변연';
+const liverDdx = '- vacuolar hepatopathy';
+
+// Keep the edit inside a single section, including when other regions follow 복부.
+function drBullet(headings, heading, text) {
+  const matches = headings.filter(match => match[1] === heading);
+  if (matches.length !== 1) return null;
+  const editor = $('report');
+  const start = matches[0].index;
+  const end = headings[headings.indexOf(matches[0]) + 1]?.index ?? editor.value.length;
+  const lines = editor.value.slice(start, end).split('\n');
+  const index = lines.findIndex(line => line.trim() === text);
+  return {
+    present: index >= 0,
+    set(checked) {
+      if (checked === (index >= 0)) return;
+      if (checked) {
+        let at = lines.length;
+        while (at > 1 && !lines[at - 1].trim()) at--;
+        if (lines[at - 1].trim() === '-') lines[at - 1] = text;
+        else lines.splice(at, 0, text);
+      } else if (lines.some((line, i) => i > 0 && i !== index && line.trim())) {
+        lines.splice(index, 1);
+      } else {
+        lines[index] = '- ';
+      }
+      editor.value = editor.value.slice(0, start) + lines.join('\n') + editor.value.slice(end);
+    },
+  };
 }
 
 function syncDrRegions() {
   if (currentReportType !== 'dr') return;
   const headings = drHeadings();
+  $('dr-liver').checked = Boolean(drBullet(headings, '복부', liverFinding)?.present &&
+    drBullet(headings, 'DX and DDX)', liverDdx)?.present);
   const additional = $('measurements').children[1];
   for (const panel of Array.from(additional.children).slice(1)) {
     const region = panel.dataset.region;
@@ -177,23 +210,27 @@ function syncDrRegions() {
   });
 }
 
-function changeDrRegion(input) {
+function changeDrRegion(region, checked) {
     if (currentReportType !== 'dr') return;
     const editor = $('report');
-    const region = input.dataset.drRegion;
     const headings = drHeadings();
     const index = headings.findIndex(match => match[1] === region);
     const saved = hiddenDrSections[currentSpecies] ??= {};
-    if (!input.checked && index >= 0) {
+    if (!checked && index >= 0) {
       const start = headings[index].index;
       const end = headings[index + 1]?.index ?? editor.value.length;
       saved[region] = editor.value.slice(start, end);
       editor.value = editor.value.slice(0, start) + editor.value.slice(end);
-    } else if (input.checked && index < 0) {
+      if (region === '복부') {
+        saved.liverDdx = $('dr-liver').checked;
+        if (saved.liverDdx) drBullet(drHeadings(), 'DX and DDX)', liverDdx)?.set(false);
+      }
+    } else if (checked && index < 0) {
       const next = headings.find(match => drRegions.indexOf(match[1]) > drRegions.indexOf(region) || match[1] === 'DX and DDX)');
       if (next) {
         const section = saved[region] ?? generateDrSection(region, currentSpecies);
         editor.value = editor.value.slice(0, next.index) + section + editor.value.slice(next.index);
+        if (region === '복부' && saved.liverDdx) drBullet(drHeadings(), 'DX and DDX)', liverDdx)?.set(true);
       }
     }
     syncDrRegions();
@@ -201,8 +238,28 @@ function changeDrRegion(input) {
     updateExport();
 }
 
+$('dr-liver').addEventListener('change', () => {
+  if (currentReportType !== 'dr') return;
+  const checked = $('dr-liver').checked;
+  const headings = drHeadings();
+  const abdomen = headings.filter(match => match[1] === '복부');
+  const diagnoses = headings.filter(match => match[1] === 'DX and DDX)');
+  if (diagnoses.length !== 1 || abdomen.length > 1 || abdomen[0]?.index > diagnoses[0].index) {
+    syncDrRegions();
+    $('feedback').textContent = 'Keep one DX and DDX) heading and at most one 복부 heading before it.';
+    return;
+  }
+  const scrollTop = $('report').scrollTop;
+  if (checked && !abdomen.length) changeDrRegion('복부', true);
+  drBullet(drHeadings(), '복부', liverFinding).set(checked);
+  drBullet(drHeadings(), 'DX and DDX)', liverDdx).set(checked);
+  $('report').scrollTop = scrollTop;
+  syncDrRegions();
+  updateExport();
+});
+
 document.querySelectorAll('[data-dr-region]').forEach(input => {
-  input.addEventListener('change', () => changeDrRegion(input));
+  input.addEventListener('change', () => changeDrRegion(input.dataset.drRegion, input.checked));
 });
 
 for (const [id, checked] of [['dr-check-all', true], ['dr-uncheck-all', false]]) {
@@ -210,8 +267,7 @@ for (const [id, checked] of [['dr-check-all', true], ['dr-uncheck-all', false]])
     if (currentReportType !== 'dr') return;
     document.querySelectorAll('[data-dr-region]').forEach(input => {
       if (input.checked === checked) return;
-      input.checked = checked;
-      changeDrRegion(input);
+      changeDrRegion(input.dataset.drRegion, checked);
     });
   });
 }
@@ -1140,9 +1196,7 @@ $('form').addEventListener('input', event => {
       const value = input.value;
       const field = drMeasurementFields(currentSpecies).find(field => field.key === input.dataset.drMeasurement);
       if (value !== '' && restorableMeasurementSection(field.region) !== null) {
-        const regionInput = [...document.querySelectorAll('[data-dr-region]')].find(item => item.dataset.drRegion === field.region);
-        regionInput.checked = true;
-        changeDrRegion(regionInput);
+        changeDrRegion(field.region, true);
       }
       $('report').value = updateDrMeasurement($('report').value, input.dataset.drMeasurement, value, currentSpecies);
       syncMeasurementInputs();
